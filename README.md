@@ -1,16 +1,16 @@
 # AgentBar
 
-A macOS menu bar app that shows Claude Code, Codex, and Cursor usage limits across multiple accounts.
+A macOS menu bar app that shows Claude Code, Codex, Cursor, and Antigravity usage limits across multiple accounts.
 
 <img src=".github/screenshot.png" width="460" alt="AgentBar dropdown with Claude, Codex, and Cursor accounts, usage meters, and cost estimates">
 
 The menu bar icon shows the most-constrained account.
 The dropdown lists every account with session and weekly meters, reset countdowns, a pace projection, and a usage history sparkline.
-It also shows the Anthropic, OpenAI, and Cursor status pages.
+It also shows the Anthropic, OpenAI, and Cursor status pages (Antigravity has none).
 AgentBar can notify you when an account nears a limit and suggest the account with the most headroom.
 
 AgentBar is an unofficial tool.
-Anthropic, OpenAI, and Cursor do not make or endorse it.
+Anthropic, OpenAI, Cursor, and Google do not make or endorse it.
 It uses undocumented usage endpoints that can change or break without notice.
 
 ## Requirements
@@ -43,6 +43,7 @@ AgentBar discovers accounts on its own:
 - Claude Code: every `~/.claude*` config directory
 - Codex: every `~/.codex*` home directory
 - Cursor: the signed-in Cursor app (Grok Bot uses the same account and shows as the weekly meter)
+- Antigravity: the Google account that T3 Code's Antigravity provider signs in with
 
 In Settings you can rename, hide, or add accounts, set the refresh interval, turn on launch at login, and turn on notifications.
 AgentBar stores its config at `~/Library/Application Support/AgentBar/config.json`.
@@ -57,12 +58,16 @@ AgentBar reads the credentials that each CLI or app already stores on your Mac:
 - Codex: `auth.json` in the Codex home.
   When the access token expires, AgentBar refreshes it the same way the Codex CLI does and writes the new token back to `auth.json`.
 - Cursor: the access token in Cursor's local `state.vscdb`, opened read-only.
+- Antigravity: the access token in the token file T3 Code writes under `~/.t3/userdata/providers/antigravity`.
+  AgentBar never refreshes or writes it, and never reads the refresh token.
+  T3 refreshes the token while an Antigravity session runs; after an hour without one, the row reads "token expired".
 
 Each token goes only to its own provider:
 
 - `api.anthropic.com` for Claude usage
 - `chatgpt.com` and `auth.openai.com` for Codex usage and token refresh
 - `cursor.com` and `api2.cursor.sh` for Cursor and Grok Bot usage
+- `daily-cloudcode-pa.googleapis.com` for Antigravity usage
 
 AgentBar also reads the public status pages at `status.claude.com`, `status.openai.com`, and `status.cursor.com`.
 Cost estimates come from the local Claude Code and Codex session logs.

@@ -3,7 +3,7 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 macOS 14+ menu bar app (SwiftPM, Swift 6 strict concurrency, zero dependencies) showing
-Claude Code, Codex, and Cursor usage across multiple accounts.
+Claude Code, Codex, Cursor, and Antigravity usage across multiple accounts.
 
 ## Commands
 
@@ -25,6 +25,12 @@ Claude Code, Codex, and Cursor usage across multiple accounts.
   `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` with `SQLITE_OPEN_READONLY`;
   never refresh or write it. Grok Bot signs in with the same Cursor account, so one row covers both,
   but its weekly limit is a separate pool (see Gotchas).
+- Antigravity tokens are **read-only** too: `AntigravityCredentials` reads the token file T3 Code's
+  Antigravity provider writes at `~/.t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token`
+  (latest `expiry` wins) and decodes only `access_token`, `expiry`, and `id_token_email`, never `refresh_token`.
+  Never refresh or write that file: T3's `antigravity acp` process rewrites it on its hourly refresh.
+  The `agy` CLI's own token in the login Keychain (service `gemini`) is deliberately not read, so no
+  consent prompt can appear; an expired T3 token shows "run antigravity to refresh".
 - Keychain service name for a Claude config dir: `"Claude Code-credentials-"` + first 8 hex chars
   of SHA-256(dir path, no trailing slash). `~/.claude` has TWO candidates — the CLI uses the bare
   `"Claude Code-credentials"` when `CLAUDE_CONFIG_DIR` is unset but the hashed name when it is set
@@ -62,7 +68,14 @@ Claude Code, Codex, and Cursor usage across multiple accounts.
   weekly limit is NOT in that response: it comes from Connect RPC
   `POST api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus` (Bearer token, body `{}`)
   and rides in the **weekly** slot labelled "Grok"; a failure there leaves the monthly reading up.
+- Antigravity quota comes from undocumented Cloud Code calls on the **daily** host
+  `POST daily-cloudcode-pa.googleapis.com/v1internal:<method>` (the prod host reads a different Gemini pool).
+  Every call returns 403 unless the User-Agent contains "antigravity", and `requireOK` shows that 403 as "token rejected".
+  proto3 JSON omits a zero `remainingFraction`, so a missing one means the bucket is empty (100% used).
+  Unused buckets (`remainingFraction` 1) report a rolling `resetTime` of about now plus the window, so it is dropped.
+  `retrieveUserQuotaSummary` gives the Claude/GPT 5h and weekly pools; the Gemini pool comes from the per-model
+  `retrieveUserQuota` (tightest `gemini-*` bucket). Readings are not monotonic: a fraction can step back between calls.
 - A PostToolUse hook lints every edited `.swift` with `swiftlint --strict`, so default warnings
-  (cyclomatic_complexity >10, function_body_length >50, parameter_count >5, large_tuple) **fail the
+  (cyclomatic_complexity >10, function_body_length >50, parameter_count >5, large_tuple, file_length >400) **fail the
   edit** — keep functions small, or add an inline `// swiftlint:disable:this <rule>` (existing
   convention; see `LogCostScanner`, `UsageStore`).
