@@ -65,4 +65,39 @@ import Testing
         let cursor = AccountDiscovery.discover(home: home).filter { $0.provider == .cursor }
         #expect(cursor == [DiscoveredAccount(provider: .cursor, path: cursorDir.path)])
     }
+
+    @Test func discoversAntigravityWhenT3ProviderDirExists() throws {
+        let home = try makeFakeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let providerDir = home.appendingPathComponent(".t3/userdata/providers/antigravity")
+        try FileManager.default.createDirectory(
+            at: providerDir.appendingPathComponent("a1b2c3/antigravity-acp"), withIntermediateDirectories: true)
+
+        let found = AccountDiscovery.discover(home: home).filter { $0.provider == .antigravity }
+        #expect(found == [DiscoveredAccount(provider: .antigravity, path: providerDir.path)])
+    }
+
+    @Test func noAntigravityWithoutT3ProviderDir() throws {
+        let home = try makeFakeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        // T3 installed with other providers only, and a stray file where the dir would be.
+        let providers = home.appendingPathComponent(".t3/userdata/providers")
+        try FileManager.default.createDirectory(
+            at: providers.appendingPathComponent("codex"), withIntermediateDirectories: true)
+        #expect(!AccountDiscovery.discover(home: home).contains { $0.provider == .antigravity })
+
+        try Data().write(to: providers.appendingPathComponent("antigravity"))
+        #expect(!AccountDiscovery.discover(home: home).contains { $0.provider == .antigravity })
+    }
+
+    @Test func defaultLabels() {
+        func label(_ provider: Provider, _ path: String) -> String {
+            DiscoveredAccount(provider: provider, path: path).defaultLabel
+        }
+        #expect(label(.claude, "/Users/x/.claude") == "default")
+        #expect(label(.claude, "/Users/x/.claude-work") == "work")
+        #expect(label(.codex, "/Users/x/.codex-personal") == "personal")
+        #expect(label(.cursor, "/Users/x/Library/Application Support/Cursor") == "Cursor")
+        #expect(label(.antigravity, "/Users/x/.t3/userdata/providers/antigravity") == "Antigravity")
+    }
 }

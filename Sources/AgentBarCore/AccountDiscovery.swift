@@ -43,6 +43,25 @@ public enum AccountDiscovery {
         if fm.fileExists(atPath: cursorDir.appendingPathComponent(CursorCredentials.databaseSubpath).path) {
             results.append(DiscoveredAccount(provider: .cursor, path: cursorDir.path))
         }
+        // T3 Code's Antigravity provider keeps its Google login under its own
+        // userdata dir; one row covers every login in it.
+        let antigravityDir = home.appendingPathComponent(".t3/userdata/providers/antigravity")
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: antigravityDir.path, isDirectory: &isDir), isDir.boolValue {
+            results.append(DiscoveredAccount(provider: .antigravity, path: antigravityDir.path))
+        }
         return results.sorted { $0.path < $1.path }
+    }
+}
+
+extension DiscoveredAccount {
+    /// "work" for ~/.claude-work, "default" for ~/.claude. Antigravity's dir
+    /// name says nothing about the account, so its row reads "Antigravity",
+    /// like Cursor's single row.
+    public var defaultLabel: String {
+        if provider == .antigravity { return provider.displayName }
+        return (path as NSString).lastPathComponent
+            .replacingOccurrences(of: ".\(provider.rawValue)-", with: "")
+            .replacingOccurrences(of: ".\(provider.rawValue)", with: "default")
     }
 }

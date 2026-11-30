@@ -72,10 +72,7 @@ final class UsageStore {
         }
         let existing = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.state) })
         let accounts = discovered.map { d -> Account in
-            let defaultLabel = (d.path as NSString).lastPathComponent
-                .replacingOccurrences(of: ".\(d.provider.rawValue)-", with: "")
-                .replacingOccurrences(of: ".\(d.provider.rawValue)", with: "default")
-            var account = Account(provider: d.provider, path: d.path, label: defaultLabel, hidden: false)
+            var account = Account(provider: d.provider, path: d.path, label: d.defaultLabel, hidden: false)
             if let override = config.accounts[account.id] {
                 if let label = override.label { account.label = label }
                 if let hidden = override.hidden { account.hidden = hidden }
