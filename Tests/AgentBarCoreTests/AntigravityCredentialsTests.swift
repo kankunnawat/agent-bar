@@ -25,7 +25,6 @@ private func tokenJSON(access: String, expiry: String?) -> String {
         try writeToken(tokenJSON(access: "fake-access-1", expiry: "2026-11-30T18:12:28.778688+07:00"), in: "a1b2")
         let creds = try AntigravityCredentials.load(providerRoot: root)
         #expect(creds.accessToken == "fake-access-1")
-        #expect(creds.email == "someone@example.com")
         // 11:12:28.778688Z; the formatter keeps milliseconds.
         let expiry = try #require(creds.expiresAt)
         #expect(abs(expiry.timeIntervalSince1970 - 1_796_037_148.778) < 0.001)
@@ -87,7 +86,7 @@ private func tokenJSON(access: String, expiry: String?) -> String {
 
     @Test func expiryComparesToNow() {
         let expiry = Date(timeIntervalSince1970: 1000)
-        let creds = AntigravityCredentials(accessToken: "t", expiresAt: expiry, email: nil)
+        let creds = AntigravityCredentials(accessToken: "t", expiresAt: expiry)
         #expect(creds.isExpired(now: expiry))
         #expect(!creds.isExpired(now: expiry.addingTimeInterval(-1)))
     }

@@ -9,7 +9,6 @@ public struct AntigravityCredentials: Sendable, Equatable {
 
     public var accessToken: String
     public var expiresAt: Date?
-    public var email: String?
 
     public func isExpired(now: Date) -> Bool {
         expiresAt.map { $0 <= now } ?? false
@@ -53,8 +52,7 @@ public struct AntigravityCredentials: Sendable, Equatable {
         else { return nil }
         return AntigravityCredentials(
             accessToken: file.token.accessToken,
-            expiresAt: file.token.expiry.flatMap(ISO8601.parse),
-            email: file.idTokenEmail)
+            expiresAt: file.token.expiry.flatMap(ISO8601.parse))
     }
 }
 
@@ -65,5 +63,4 @@ private struct AntigravityTokenFile: Decodable {
         let expiry: String?
     }
     let token: Token
-    let idTokenEmail: String?
 }

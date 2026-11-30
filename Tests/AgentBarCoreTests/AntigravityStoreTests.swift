@@ -62,7 +62,7 @@ import Testing
         try writeToken(expiry: "2020-01-01T00:00:00Z")
         let transport = MockTransport(status: 200, json: "{}")
         let store = try makeStore(transport: transport)
-        #expect(try await refreshedState(store) == .stale("token expired — run antigravity to refresh"))
+        #expect(try await refreshedState(store) == .stale("token expired — start antigravity in T3"))
         #expect(transport.requests.isEmpty)
     }
 
@@ -70,7 +70,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: home) }
         try writeToken(expiry: "2099-01-01T00:00:00Z")
         let store = try makeStore(transport: MockTransport(status: 403, json: "{}"))
-        #expect(try await refreshedState(store) == .stale("token rejected — run antigravity to refresh"))
+        #expect(try await refreshedState(store) == .stale("token rejected — start antigravity in T3"))
     }
 }
 

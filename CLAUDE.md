@@ -27,10 +27,10 @@ Claude Code, Codex, Cursor, and Antigravity usage across multiple accounts.
   but its weekly limit is a separate pool (see Gotchas).
 - Antigravity tokens are **read-only** too: `AntigravityCredentials` reads the token file T3 Code's
   Antigravity provider writes at `~/.t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token`
-  (latest `expiry` wins) and decodes only `access_token`, `expiry`, and `id_token_email`, never `refresh_token`.
+  (latest `expiry` wins) and decodes only `access_token` and `expiry`, never `refresh_token`.
   Never refresh or write that file: T3's `antigravity acp` process rewrites it on its hourly refresh.
   The `agy` CLI's own token in the login Keychain (service `gemini`) is deliberately not read, so no
-  consent prompt can appear; an expired T3 token shows "run antigravity to refresh".
+  consent prompt can appear; an expired T3 token shows "start antigravity in T3".
 - Keychain service name for a Claude config dir: `"Claude Code-credentials-"` + first 8 hex chars
   of SHA-256(dir path, no trailing slash). `~/.claude` has TWO candidates — the CLI uses the bare
   `"Claude Code-credentials"` when `CLAUDE_CONFIG_DIR` is unset but the hashed name when it is set

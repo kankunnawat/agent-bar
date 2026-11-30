@@ -279,7 +279,7 @@ final class UsageStore {
         account: Account, transport: any HTTPTransport, now: Date
     ) async throws -> AccountState {
         let creds = try AntigravityCredentials.load(providerRoot: URL(fileURLWithPath: account.path))
-        if creds.isExpired(now: now) { return .stale("token expired — run antigravity to refresh") }
+        if creds.isExpired(now: now) { return .stale("token expired — start antigravity in T3") }
         return .ok(try await AntigravityUsageFetcher.fetch(credentials: creds, transport: transport, now: now))
     }
 
@@ -305,7 +305,7 @@ final class UsageStore {
             case .claude: return (.stale("token rejected — open claude to refresh"), nil)
             case .codex: return (.error("unauthorized — run codex login"), nil)
             case .cursor: return (.stale("token rejected — open cursor to refresh"), nil)
-            case .antigravity: return (.stale("token rejected — run antigravity to refresh"), nil)
+            case .antigravity: return (.stale("token rejected — start antigravity in T3"), nil)
             }
         } catch FetchError.signedOut {
             return (.signedOut, nil)

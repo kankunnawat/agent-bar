@@ -43,7 +43,7 @@ private func transport(
 
 @Suite struct AntigravityUsageFetcherTests {
     let now = ISO8601.parse("2026-11-30T12:00:00Z")!
-    let creds = AntigravityCredentials(accessToken: "fake-access", expiresAt: nil, email: "someone@example.com")
+    let creds = AntigravityCredentials(accessToken: "fake-access", expiresAt: nil)
 
     private func fetch(_ transport: MockTransport) async throws -> UsageSnapshot {
         try await AntigravityUsageFetcher.fetch(credentials: creds, transport: transport, now: now)
