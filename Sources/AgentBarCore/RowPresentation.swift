@@ -129,6 +129,13 @@ public enum RowPresentation {
         !account.hidden && state != .signedOut
     }
 
+    /// Base order before the user's saved order: providers in case order,
+    /// so a newly added provider lists after the existing ones, then label.
+    public static func baseOrdered(_ accounts: [Account]) -> [Account] {
+        func rank(_ provider: Provider) -> Int { Provider.allCases.firstIndex(of: provider) ?? 0 }
+        return accounts.sorted { (rank($0.provider), $0.label) < (rank($1.provider), $1.label) }
+    }
+
     /// Applies the user's saved order (unknown ids keep their incoming
     /// relative position, after ordered ones), then lifts the pinned
     /// account to the front. Provider grouping happens at render time,

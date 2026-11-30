@@ -92,3 +92,17 @@ import Testing
         #expect(state(.antigravity) == .loading) // a broken login surfaces on the first refresh
     }
 }
+
+@Suite struct BaseRowOrderTests {
+    @Test func antigravityListsAfterExistingProviders() {
+        func acct(_ provider: Provider, _ label: String) -> Account {
+            Account(provider: provider, path: "/\(provider.rawValue)/\(label)", label: label, hidden: false)
+        }
+        let result = RowPresentation.baseOrdered([
+            acct(.antigravity, "Antigravity"), acct(.cursor, "Cursor"), acct(.claude, "work"),
+            acct(.codex, "default"), acct(.claude, "default"),
+        ])
+        #expect(result.map(\.provider) == [.claude, .claude, .codex, .cursor, .antigravity])
+        #expect(result.map(\.label) == ["default", "work", "default", "Cursor", "Antigravity"])
+    }
+}

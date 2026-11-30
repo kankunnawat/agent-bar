@@ -79,8 +79,8 @@ final class UsageStore {
             }
             return account
         }
-        .sorted { ($0.provider.rawValue, $0.label) < ($1.provider.rawValue, $1.label) } // stable base order
-        rows = RowPresentation.ordered(accounts, order: config.accountOrder, pinned: config.pinnedAccountID)
+        rows = RowPresentation.ordered(
+            RowPresentation.baseOrdered(accounts), order: config.accountOrder, pinned: config.pinnedAccountID)
             .map { AccountRow(account: $0, state: existing[$0.id] ?? .initial(for: $0)) }
     }
 
