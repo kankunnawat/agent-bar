@@ -65,3 +65,16 @@ extension DiscoveredAccount {
             .replacingOccurrences(of: ".\(provider.rawValue)", with: "default")
     }
 }
+
+extension AccountState {
+    /// A signed-out Cursor or Antigravity row starts hidden rather than
+    /// showing "loading" until the first refresh.
+    public static func initial(for account: Account) -> AccountState {
+        let signedOut = switch account.provider {
+        case .cursor: CursorCredentials.isSignedOut(cursorDir: account.path)
+        case .antigravity: AntigravityCredentials.isSignedOut(providerRoot: URL(fileURLWithPath: account.path))
+        case .claude, .codex: false
+        }
+        return signedOut ? .signedOut : .loading
+    }
+}

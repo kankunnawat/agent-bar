@@ -59,7 +59,7 @@ struct SettingsView: View {
     private var emptyAccounts: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("No accounts found").foregroundStyle(.secondary)
-            Text("AgentBar looks for Claude, Codex, and Cursor sign-ins.")
+            Text("AgentBar looks for Claude, Codex, Cursor, and Antigravity sign-ins.")
                 .font(.caption).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }

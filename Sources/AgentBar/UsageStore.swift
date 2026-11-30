@@ -81,13 +81,7 @@ final class UsageStore {
         }
         .sorted { ($0.provider.rawValue, $0.label) < ($1.provider.rawValue, $1.label) } // stable base order
         rows = RowPresentation.ordered(accounts, order: config.accountOrder, pinned: config.pinnedAccountID)
-            .map { AccountRow(account: $0, state: existing[$0.id] ?? Self.initialState(for: $0)) }
-    }
-
-    /// A signed-out Cursor row starts hidden rather than showing "loading"
-    /// until the first refresh.
-    private static func initialState(for account: Account) -> AccountState {
-        account.provider == .cursor && CursorCredentials.isSignedOut(cursorDir: account.path) ? .signedOut : .loading
+            .map { AccountRow(account: $0, state: existing[$0.id] ?? .initial(for: $0)) }
     }
 
     func updateConfig(_ mutate: (inout AppConfig) -> Void) {
@@ -280,6 +274,15 @@ final class UsageStore {
         return .ok(try await CursorUsageFetcher.fetch(credentials: creds, transport: transport, now: now))
     }
 
+    /// Read-only too: T3's Antigravity process refreshes its own token.
+    private nonisolated static func antigravityState(
+        account: Account, transport: any HTTPTransport, now: Date
+    ) async throws -> AccountState {
+        let creds = try AntigravityCredentials.load(providerRoot: URL(fileURLWithPath: account.path))
+        if creds.isExpired(now: now) { return .stale("token expired — run antigravity to refresh") }
+        return .ok(try await AntigravityUsageFetcher.fetch(credentials: creds, transport: transport, now: now))
+    }
+
     // Central error dispatch; splitting the catch chain hurts cohesion.
     // swiftlint:disable:next cyclomatic_complexity
     private nonisolated static func fetchStateOnly(
@@ -295,7 +298,7 @@ final class UsageStore {
             case .cursor:
                 return (try await cursorState(account: account, transport: transport, now: now), nil)
             case .antigravity:
-                return (.signedOut, nil)
+                return (try await antigravityState(account: account, transport: transport, now: now), nil)
             }
         } catch FetchError.unauthorized {
             switch account.provider {
