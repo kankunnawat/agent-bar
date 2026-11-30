@@ -218,6 +218,16 @@ private func ok(_ percent: Double, resetsAt: Date?) -> AccountState {
         #expect(engine.evaluate([(account("work"), .ok(sessionSnap(2, resetsAt: nil)))], now: after).isEmpty)
     }
 
+    @Test func datelessWeeklyWindowAlertsOncePerWeek() {
+        var engine = AlertEngine(thresholdPercent: 80, weeklyThresholdPercent: 90)
+        let hot = UsageSnapshot(session: nil, weekly: RateWindow(usedPercent: 95, resetsAt: nil),
+                                fetchedAt: Date(timeIntervalSince1970: 0))
+        let rows: [(account: Account, state: AccountState)] = [(account("work"), .ok(hot))]
+        #expect(engine.evaluate(rows, now: now).count == 1)
+        #expect(engine.evaluate(rows, now: now.addingTimeInterval(6 * 3600)).isEmpty)
+        #expect(engine.evaluate(rows, now: now.addingTimeInterval(7 * 86400 + 60)).count == 1)
+    }
+
     @Test func noResetClearWhenAccountErroredAtResetTime() {
         var engine = AlertEngine(thresholdPercent: 80)
         #expect(engine.evaluate([(account("work"), .ok(sessionSnap(88, resetsAt: reset)))], now: now).count == 1)

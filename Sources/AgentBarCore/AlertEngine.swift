@@ -13,6 +13,8 @@ enum AlertDimension: Sendable {
 
     var durationLabel: String { self == .session ? "5h" : "weekly" }
     var keyToken: String { self == .session ? "session" : "weekly" }
+    /// How long a fired window with no reset date stays deduplicated.
+    var fallbackLength: TimeInterval { self == .session ? 5 * 3600 : 7 * 86400 }
 }
 
 public struct AlertEngine: Sendable {
@@ -27,7 +29,7 @@ public struct AlertEngine: Sendable {
         /// Genuine reset date; nil means the window reported no reset, so no
         /// reset-clear is ever emitted for it.
         let resetsAt: Date?
-        /// When to stop tracking this entry (real reset, or a 5h fallback).
+        /// When to stop tracking this entry (real reset, or the dimension's fallback length).
         let prunesAt: Date
         /// The window's own unit word ("mo"); nil = the dimension default.
         let periodLabel: String?
@@ -92,7 +94,7 @@ public struct AlertEngine: Sendable {
         guard fired[key] == nil else { return [] }
         fired[key] = Fired(
             accountID: account.id, dimension: dimension, resetsAt: window.resetsAt,
-            prunesAt: window.resetsAt ?? now.addingTimeInterval(5 * 3600),
+            prunesAt: window.resetsAt ?? now.addingTimeInterval(dimension.fallbackLength),
             periodLabel: window.periodLabel)
 
         var body = "Resets \(window.resetsAt.map { Aggregation.countdown(to: $0, from: now) } ?? "later")."
