@@ -12,8 +12,8 @@ public enum UsageCostFetcher {
             return ClaudeLogCostReader.cost(configDir: dir, now: now, fileManager: fileManager, cache: cache)
         case .codex:
             return CodexLogCostReader.cost(codexDir: dir, now: now, fileManager: fileManager, cache: cache)
-        case .cursor:
-            // Cursor keeps no local usage logs; a zero cost hides the row caption.
+        case .cursor, .antigravity:
+            // Neither keeps local usage logs; a zero cost hides the row caption.
             return (.zero, cache)
         }
     }

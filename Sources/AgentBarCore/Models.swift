@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Provider: String, Codable, Sendable, CaseIterable {
-    case claude, codex, cursor
+    case claude, codex, cursor, antigravity
 
     public var displayName: String { rawValue.capitalized }
 
@@ -11,14 +11,15 @@ public enum Provider: String, Codable, Sendable, CaseIterable {
         case .claude: "Claude"
         case .codex: "OpenAI"
         case .cursor: "Cursor"
+        case .antigravity: "Google"
         }
     }
 }
 
 public struct Account: Identifiable, Hashable, Sendable {
     public let provider: Provider
-    /// Absolute config-dir (Claude), home-dir (Codex), or app-support dir
-    /// (Cursor) path, no trailing slash.
+    /// Absolute config-dir (Claude), home-dir (Codex), app-support dir
+    /// (Cursor), or T3 provider dir (Antigravity) path, no trailing slash.
     public let path: String
     public var label: String
     public var hidden: Bool

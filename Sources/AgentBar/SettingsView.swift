@@ -43,7 +43,7 @@ struct SettingsView: View {
                 }
             }
             Section("Service status") {
-                ForEach(Provider.allCases, id: \.rawValue) { provider in
+                ForEach(Provider.allCases.filter { StatusFetcher.url(for: $0) != nil }, id: \.rawValue) { provider in
                     LabeledContent(provider.statusName) {
                         Text(statusDescription(for: provider))
                             .foregroundStyle(.secondary)

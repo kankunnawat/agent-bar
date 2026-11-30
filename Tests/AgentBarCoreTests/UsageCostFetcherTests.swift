@@ -40,4 +40,9 @@ import Testing
         let account = Account(provider: .cursor, path: "/tmp/no-such-cursor", label: "Cursor", hidden: false)
         #expect(UsageCostFetcher.cost(for: account, now: Date()).isZero)
     }
+
+    @Test func antigravityHasNoLocalCost() {
+        let account = Account(provider: .antigravity, path: "/tmp/no-such-antigravity", label: "Antigravity", hidden: false)
+        #expect(UsageCostFetcher.cost(for: account, now: Date()).isZero)
+    }
 }

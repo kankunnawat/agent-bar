@@ -24,7 +24,8 @@ import Testing
 
     @Test func providerNames() {
         #expect(Provider.cursor.displayName == "Cursor")
-        #expect(Provider.allCases.map(\.statusName) == ["Claude", "OpenAI", "Cursor"])
+        #expect(Provider.antigravity.displayName == "Antigravity")
+        #expect(Provider.allCases.map(\.statusName) == ["Claude", "OpenAI", "Cursor", "Google"])
     }
 }
 

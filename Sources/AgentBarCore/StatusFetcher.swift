@@ -22,16 +22,20 @@ public struct ProviderStatus: Sendable, Equatable {
 }
 
 public enum StatusFetcher {
-    static func url(for provider: Provider) -> URL {
+    /// nil when the provider has no status page (Antigravity).
+    public static func url(for provider: Provider) -> URL? {
         switch provider {
         case .claude: URL(string: "https://status.claude.com/api/v2/status.json")!
         case .codex: URL(string: "https://status.openai.com/api/v2/status.json")!
         case .cursor: URL(string: "https://status.cursor.com/api/v2/status.json")!
+        case .antigravity: nil
         }
     }
 
-    public static func fetch(provider: Provider, transport: any HTTPTransport) async -> ProviderStatus {
-        var request = URLRequest(url: url(for: provider))
+    /// nil, without a request, for a provider with no status page.
+    public static func fetch(provider: Provider, transport: any HTTPTransport) async -> ProviderStatus? {
+        guard let url = url(for: provider) else { return nil }
+        var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         guard
             let response = try? await transport.send(request),

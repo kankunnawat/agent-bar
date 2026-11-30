@@ -297,12 +297,15 @@ final class UsageStore {
                 return (try await codexState(account: account, transport: transport, now: now), nil)
             case .cursor:
                 return (try await cursorState(account: account, transport: transport, now: now), nil)
+            case .antigravity:
+                return (.signedOut, nil)
             }
         } catch FetchError.unauthorized {
             switch account.provider {
             case .claude: return (.stale("token rejected — open claude to refresh"), nil)
             case .codex: return (.error("unauthorized — run codex login"), nil)
             case .cursor: return (.stale("token rejected — open cursor to refresh"), nil)
+            case .antigravity: return (.stale("token rejected — run antigravity to refresh"), nil)
             }
         } catch FetchError.signedOut {
             return (.signedOut, nil)
