@@ -40,6 +40,14 @@ import Testing
         #expect(store.shownRows.isEmpty)
     }
 
+    @Test func rowListsAfterClaudeWithoutASavedOrder() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(
+            at: home.appendingPathComponent(".claude/projects"), withIntermediateDirectories: true)
+        let store = try makeStore()
+        #expect(store.rows.map(\.account.provider) == [.claude, .antigravity])
+    }
+
     @Test func liveTokenFetchesQuota() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         try writeToken(expiry: "2099-01-01T00:00:00.000001+07:00")
