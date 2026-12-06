@@ -111,23 +111,23 @@ import Testing
 @Suite struct ScopedIconTests {
     let now = Date(timeIntervalSince1970: 1_751_500_000)
 
-    @Test func pinnedIconTintReflectsScopedWeekly() {
+    @Test func pinnedIconUsesBindingScopedWeekly() {
         let snap = UsageSnapshot(
             session: RateWindow(usedPercent: 29, resetsAt: nil),
             weekly: RateWindow(usedPercent: 71, resetsAt: nil),
             scopedWeekly: [RateWindow(usedPercent: 81, resetsAt: nil, label: "Fable")],
             fetchedAt: now)
         let state = IconStateBuilder.build(states: [("a", .ok(snap))], pinnedID: "a")
-        #expect(state == .normal(percent: 29, tint: .warning))
+        #expect(state == .normal(percent: 81, tint: .warning, isWeekly: true))
     }
 
-    @Test func worstSessionPercentUsesScopedWindows() {
+    @Test func unpinnedIconUsesScopedSessionWindow() {
         let snap = UsageSnapshot(
-            session: RateWindow(usedPercent: 10, resetsAt: nil),
-            weekly: nil,
+            session: RateWindow(usedPercent: 10, resetsAt: nil), weekly: nil,
             scopedSession: [RateWindow(usedPercent: 95, resetsAt: nil, label: "Spark")],
             fetchedAt: now)
-        #expect(Aggregation.worstSessionPercent([.ok(snap)]) == 95)
+        let state = IconStateBuilder.build(states: [("a", .ok(snap))], pinnedID: nil)
+        #expect(state == .normal(percent: 95, tint: .critical, isWeekly: false))
     }
 }
 

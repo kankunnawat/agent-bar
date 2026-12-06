@@ -7,8 +7,8 @@ enum StatusIcon {
         let text: String
         let color: NSColor
         switch state {
-        case .normal(let percent, let tint):
-            text = "◆ \(Int(percent))%"
+        case .normal(let percent, let tint, let isWeekly):
+            text = isWeekly ? "◆ W\(Int(percent))%" : "◆ \(Int(percent))%"
             color = switch tint {
             case .normal: .labelColor
             case .warning: .systemOrange

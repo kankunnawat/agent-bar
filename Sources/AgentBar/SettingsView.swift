@@ -19,12 +19,13 @@ struct SettingsView: View {
                 }
             }
             Section("General") {
-                Picker("Show in menu bar", selection: store.pinnedSelection) {
-                    Text("Highest usage (auto)").tag(String?.none)
+                Picker("Primary account", selection: store.pinnedSelection) {
+                    Text("Auto (highest usage)").tag(String?.none)
                     ForEach(store.store.rows) { row in
                         Text(pickerLabel(row.account)).tag(Optional(row.account.id))
                     }
                 }
+                .help("Shown in the menu bar and pinned as the top hero readout in the dropdown.")
                 Picker("Refresh every", selection: store.refreshIntervalBinding) {
                     Text("1 min").tag(60)
                     Text("2 min").tag(120)
@@ -105,7 +106,7 @@ final class UsageStoreSettingsAdapter {
     }
 
     /// The single app-level "which account does the menu bar show" choice;
-    /// nil means the worst session percent across accounts.
+    /// nil means the worst binding window across accounts.
     var pinnedSelection: Binding<String?> {
         Binding(
             get: { self.store.config.pinnedAccountID },

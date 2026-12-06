@@ -2,11 +2,6 @@ import Foundation
 import Testing
 @testable import AgentBarCore
 
-private func okState(session: Double) -> AccountState {
-    .ok(UsageSnapshot(session: RateWindow(usedPercent: session, resetsAt: nil),
-                      weekly: nil, fetchedAt: Date(timeIntervalSince1970: 0)))
-}
-
 /// Fixed zones/locales so the weekday form is asserted without inheriting the
 /// test machine's settings. Bangkok is +07 with no DST; Kolkata's :30 offset
 /// pushes a whole-hour UTC reset off the hour locally.
@@ -23,22 +18,6 @@ private func plainSpaces(_ text: String) -> String {
 }
 
 @Suite struct AggregationTests {
-    @Test func worstPicksMaxAcrossOKStates() {
-        let states: [AccountState] = [okState(session: 12), okState(session: 82), .error("x"), .loading]
-        #expect(Aggregation.worstSessionPercent(states) == 82)
-    }
-
-    @Test func noOKStatesYieldsNil() {
-        #expect(Aggregation.worstSessionPercent([.error("x"), .loading, .stale("y")]) == nil)
-    }
-
-    @Test func okStateWithoutSessionWindowIsIgnored() {
-        let noSession = AccountState.ok(UsageSnapshot(session: nil, weekly: nil,
-                                                      fetchedAt: Date(timeIntervalSince1970: 0)))
-        #expect(Aggregation.worstSessionPercent([noSession]) == nil)
-        #expect(Aggregation.worstSessionPercent([noSession, okState(session: 5)]) == 5)
-    }
-
     @Test func tintThresholds() {
         #expect(Aggregation.tint(for: 0) == .normal)
         #expect(Aggregation.tint(for: 69.9) == .normal)
@@ -107,14 +86,6 @@ private func plainSpaces(_ text: String) -> String {
                                                  from: ISO8601.parse("2026-07-28T10:00:00Z")!,
                                                  timeZone: bangkok, locale: us12))
             == "Sat Aug 1, 3 PM")
-    }
-
-    @Test func worstOfWindowsTint() {
-        #expect(Aggregation.tint(session: 10, weekly: 10) == .normal)
-        #expect(Aggregation.tint(session: 10, weekly: 75) == .warning)   // weekly drives
-        #expect(Aggregation.tint(session: 92, weekly: 10) == .critical)  // session drives
-        #expect(Aggregation.tint(session: nil, weekly: nil) == .normal)
-        #expect(Aggregation.tint(session: nil, weekly: 91) == .critical)
     }
 
     @Test func countdownBoundaries() {

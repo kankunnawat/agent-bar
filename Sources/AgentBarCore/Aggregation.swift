@@ -5,25 +5,12 @@ public enum Tint: Sendable, Equatable {
 }
 
 public enum Aggregation {
-    public static func worstSessionPercent(_ states: [AccountState]) -> Double? {
-        let percents = states.compactMap { state -> Double? in
-            if case .ok(let snap) = state { return snap.worstSession?.usedPercent }
-            return nil
-        }
-        return percents.max()
-    }
-
     public static func tint(for percent: Double) -> Tint {
         switch percent {
         case ..<70: .normal
         case ..<90: .warning
         default: .critical
         }
-    }
-
-    /// Worst tint across the session and weekly windows (nil window = 0%).
-    public static func tint(session: Double?, weekly: Double?) -> Tint {
-        tint(for: max(session ?? 0, weekly ?? 0))
     }
 
     public static func countdown(to date: Date, from now: Date,

@@ -54,6 +54,78 @@ import Testing
         #expect(RiskPresentation.caption(for: weekly, alerts: ungated, now: now) == "WK FULL")
     }
 
+    @Test func sessionRiskNamesSessionUnitWhenWeeklyBinds() {
+        // Session 85% halfway through 5h projects full in 0:26; weekly 88% binds
+        // (below default 90% weekly alert mark), so caption must name "5h" instead
+        // of printing a bare "FULL 0:26" beside "WK ... 88%".
+        let snap = UsageSnapshot(
+            session: RateWindow(
+                usedPercent: 85,
+                resetsAt: now.addingTimeInterval(WindowKind.session.duration / 2)),
+            weekly: RateWindow(usedPercent: 88, resetsAt: now.addingTimeInterval(3 * 86_400)),
+            fetchedAt: now)
+        #expect(RowPresentation.bindingReading(for: snap)
+            == BindingReading(percent: 88, tint: .warning, isWeekly: true))
+        #expect(RiskPresentation.caption(for: snap, alerts: AlertsConfig(), now: now) == "5h FULL 0:26")
+
+        // Cursor monthly session projecting full while Grok weekly binds names "mo".
+        let cursor = UsageSnapshot(
+            session: nil,
+            weekly: RateWindow(usedPercent: 88, resetsAt: now.addingTimeInterval(3 * 86_400), label: "Grok"),
+            scopedSession: [
+                RateWindow(
+                    usedPercent: 85,
+                    resetsAt: now.addingTimeInterval(20 * 86_400),
+                    label: "api",
+                    startsAt: now.addingTimeInterval(-10 * 86_400),
+                    periodLabel: "mo"),
+            ],
+            fetchedAt: now)
+        #expect(RiskPresentation.caption(for: cursor, alerts: AlertsConfig(), now: now)?.hasPrefix("mo FULL ") == true)
+
+        let fullSession = UsageSnapshot(
+            session: RateWindow(usedPercent: 100, resetsAt: nil),
+            weekly: RateWindow(usedPercent: 101, resetsAt: nil),
+            fetchedAt: now)
+        #expect(RiskPresentation.caption(for: fullSession, alerts: AlertsConfig(), now: now) == "5h FULL")
+    }
+
+    @Test func windowCaptionIsolatesSpecificPool() throws {
+        // Weekly: 5d elapsed of 7d (2d left), 92% burned -> empty in 5d * 8/92 = 10h26m.
+        let weeklyReset = now.addingTimeInterval(2 * 86_400)
+        let session = RateWindow(
+            usedPercent: 10,
+            resetsAt: now.addingTimeInterval(WindowKind.session.duration / 2))
+        let weekly = RateWindow(usedPercent: 92, resetsAt: weeklyReset)
+        #expect(RiskPresentation.windowCaption(for: session, kind: .session, alerts: AlertsConfig(), now: now) == nil)
+        let expectedWeekly = try #require(
+            PaceProjection.emptyAt(usedPercent: 92, resetsAt: weeklyReset, now: now, kind: .weekly))
+        let weeklyCountdown = try #require(RowPresentation.resetCaption(resetsAt: expectedWeekly, now: now))
+        #expect(RiskPresentation.windowCaption(for: weekly, kind: .weekly, alerts: AlertsConfig(), now: now)
+            == "FULL \(weeklyCountdown)")
+
+        // Antigravity: Claude/GPT 90% resets in 10m (under pace -> nil), while
+        // Gemini 85% with 4h left projects full in 0:10; each gauge only speaks for itself.
+        let claudeGPT = RateWindow(usedPercent: 90, resetsAt: now.addingTimeInterval(10 * 60), label: "Claude/GPT")
+        let gemini = RateWindow(usedPercent: 85, resetsAt: now.addingTimeInterval(4 * 3600), label: "Gemini")
+        #expect(RiskPresentation.windowCaption(for: claudeGPT, kind: .session, alerts: AlertsConfig(), now: now) == nil)
+        #expect(RiskPresentation.windowCaption(for: gemini, kind: .session, alerts: AlertsConfig(), now: now)
+            == "FULL 0:10")
+
+        // Cursor monthly session: 85% burned 10d into a 30d cycle -> empty >24h out (dated form).
+        let startsAt = now.addingTimeInterval(-10 * 86_400)
+        let endsAt = now.addingTimeInterval(20 * 86_400)
+        let cursorApi = RateWindow(usedPercent: 85, resetsAt: endsAt, label: "api", startsAt: startsAt, periodLabel: "mo")
+        let expectedCursor = try #require(PaceProjection.emptyAt(
+            usedPercent: 85, resetsAt: endsAt, startsAt: startsAt, now: now, kind: .session))
+        #expect(expectedCursor.timeIntervalSince(now) >= 24 * 3600)
+        #expect(RiskPresentation.windowCaption(for: cursorApi, kind: .session, alerts: AlertsConfig(), now: now)
+            == "FULL \(Aggregation.countdown(to: expectedCursor, from: now))")
+
+        let fullSession = RateWindow(usedPercent: 100, resetsAt: nil)
+        #expect(RiskPresentation.windowCaption(for: fullSession, kind: .session, alerts: AlertsConfig(), now: now) == "FULL")
+    }
+
     @Test func scopedRiskIsNotHiddenByUnderPaceWorstWindow() {
         let snapshot = UsageSnapshot(
             session: RateWindow(usedPercent: 44, resetsAt: now.addingTimeInterval(2_160)),

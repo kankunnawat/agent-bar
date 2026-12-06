@@ -9,10 +9,38 @@ public enum RiskPresentation {
     ///   - snapshot: The account's current session and weekly windows.
     ///   - alerts: The user's warning marks; a window under its mark stays quiet.
     ///   - now: The shared render timestamp used for pace math and countdowns.
-    /// - Returns: A compact `FULL` or `WK FULL` cue, or nil when no window is actionable.
+    /// - Returns: A compact `FULL`, `5h FULL` / `mo FULL`, or `WK FULL` cue, or nil when no window is actionable.
     public static func caption(for snapshot: UsageSnapshot, alerts: AlertsConfig, now: Date) -> String? {
         guard let risk = riskProjection(snapshot, alerts: alerts, now: now) else { return nil }
-        let prefix = risk.kind == .session ? "FULL" : "WK FULL"
+        let prefix: String
+        if risk.kind == .weekly {
+            prefix = "WK FULL"
+        } else if RowPresentation.bindingReading(for: snapshot).isWeekly {
+            let unit = risk.window.periodLabel ?? "5h"
+            prefix = "\(unit) FULL"
+        } else {
+            prefix = "FULL"
+        }
+        return formatProjection(risk, prefix: prefix, now: now)
+    }
+
+    /// Compact projected-full cue for a single rate window (`FULL 9:20`
+    /// or `FULL`), without a dimension prefix — used on dedicated hero gauges
+    /// and secondary-pool items so a warning always belongs to the pool it
+    /// sits beside.
+    public static func windowCaption(
+        for window: RateWindow,
+        kind: WindowKind,
+        alerts: AlertsConfig,
+        now: Date
+    ) -> String? {
+        guard window.usedPercent >= alerts.threshold(for: kind),
+              let risk = projection(window: window, kind: kind, now: now)
+        else { return nil }
+        return formatProjection(risk, prefix: "FULL", now: now)
+    }
+
+    private static func formatProjection(_ risk: Projection, prefix: String, now: Date) -> String {
         guard risk.fullAt > now else { return prefix }
         let countdown = RowPresentation.resetCaption(resetsAt: risk.fullAt, now: now)
             ?? Aggregation.countdown(to: risk.fullAt, from: now)
@@ -42,6 +70,7 @@ public enum RiskPresentation {
     }
 
     private struct Projection {
+        let window: RateWindow
         let kind: WindowKind
         let fullAt: Date
     }
@@ -57,12 +86,21 @@ public enum RiskPresentation {
     /// is necessarily imminent (at 90% burned, empty is within a tenth of a
     /// window), so one gate buys both quiet and urgency.
     private static func riskProjection(_ snapshot: UsageSnapshot, alerts: AlertsConfig, now: Date) -> Projection? {
-        let kinds: [WindowKind] = [.session, .weekly]
-        return kinds.flatMap { kind in
-            windows(in: snapshot, kind: kind)
-                .filter { $0.usedPercent >= alerts.threshold(for: kind) }
-                .compactMap { projection(window: $0, kind: kind, now: now) }
-        }.min(by: { earlier($0, than: $1) })
+        [WindowKind.session, .weekly]
+            .compactMap { windowRiskProjection(snapshot, kind: $0, alerts: alerts, now: now) }
+            .min(by: { earlier($0, than: $1) })
+    }
+
+    private static func windowRiskProjection(
+        _ snapshot: UsageSnapshot,
+        kind: WindowKind,
+        alerts: AlertsConfig,
+        now: Date
+    ) -> Projection? {
+        windows(in: snapshot, kind: kind)
+            .filter { $0.usedPercent >= alerts.threshold(for: kind) }
+            .compactMap { projection(window: $0, kind: kind, now: now) }
+            .min(by: { earlier($0, than: $1) })
     }
 
     private static func projection(
@@ -70,7 +108,7 @@ public enum RiskPresentation {
         kind: WindowKind,
         now: Date
     ) -> Projection? {
-        if window.usedPercent >= 100 { return Projection(kind: kind, fullAt: now) }
+        if window.usedPercent >= 100 { return Projection(window: window, kind: kind, fullAt: now) }
         guard let fullAt = PaceProjection.emptyAt(
             usedPercent: window.usedPercent,
             resetsAt: window.resetsAt,
@@ -78,7 +116,7 @@ public enum RiskPresentation {
             now: now,
             kind: kind)
         else { return nil }
-        return Projection(kind: kind, fullAt: fullAt)
+        return Projection(window: window, kind: kind, fullAt: fullAt)
     }
 
     private static func candidate(

@@ -6,14 +6,35 @@ struct MenuView: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
+        let now = Date()
+        let shown = store.shownRows
+        let primaryRow = store.pinnedAccountID.flatMap { id in shown.first { $0.id == id } }
+        let recommended = recommendedIDs(now: now)
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(Provider.allCases, id: \.rawValue) { provider in
-                let rows = store.shownRows.filter { $0.account.provider == provider }
-                if !rows.isEmpty {
-                    section(provider: provider, rows: rows)
+            if let primaryRow {
+                let otherRows = shown.filter { $0.id != primaryRow.id }
+                PrimaryHeroView(
+                    row: primaryRow,
+                    now: now,
+                    cost: store.costByAccount[primaryRow.id],
+                    isRecommendedAlternative: recommended[primaryRow.account.provider] == primaryRow.id,
+                    alerts: store.config.alerts,
+                    history: store.historyByAccount[primaryRow.id] ?? [],
+                    onClearPrimary: { store.setPinned(id: nil) },
+                    onRetry: { Task { await store.refreshAccount(id: primaryRow.id) } })
+                if !otherRows.isEmpty {
+                    Divider()
+                    otherSection(rows: otherRows, recommended: recommended, now: now)
+                }
+            } else {
+                ForEach(Provider.allCases, id: \.rawValue) { provider in
+                    let rows = shown.filter { $0.account.provider == provider }
+                    if !rows.isEmpty {
+                        section(provider: provider, rows: rows, recommendedID: recommended[provider], now: now)
+                    }
                 }
             }
-            if store.shownRows.isEmpty {
+            if shown.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("No accounts found").foregroundStyle(.secondary)
                     Text("""
@@ -31,24 +52,54 @@ struct MenuView: View {
         .frame(width: 460)
     }
 
-    private func section(provider: Provider, rows: [AccountRow]) -> some View {
-        let now = Date()
+    private func recommendedIDs(now: Date) -> [Provider: String] {
         let states = store.rows.map { (account: $0.account, state: $0.state) }
-        let recommendedID = RiskPresentation.recommendedAlternativeID(
-            for: provider,
-            among: states,
-            alerts: store.config.alerts,
-            now: now)
-        return VStack(alignment: .leading, spacing: 8) {
+        var map: [Provider: String] = [:]
+        for provider in Provider.allCases {
+            if let id = RiskPresentation.recommendedAlternativeID(
+                for: provider, among: states, alerts: store.config.alerts, now: now
+            ) {
+                map[provider] = id
+            }
+        }
+        return map
+    }
+
+    private func otherSection(rows: [AccountRow], recommended: [Provider: String], now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("OTHER")
+                    .font(.caption).fontWeight(.semibold).tracking(0.8).foregroundStyle(.secondary)
+                Spacer()
+                Text("\(rows.count) \(rows.count == 1 ? "account" : "accounts")")
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+            ForEach(rows) { row in
+                CompactAccountRowView(
+                    row: row,
+                    now: now,
+                    cost: store.costByAccount[row.id],
+                    isRecommendedAlternative: recommended[row.account.provider] == row.id,
+                    alerts: store.config.alerts,
+                    history: store.historyByAccount[row.id] ?? [],
+                    onSetPrimary: { store.setPinned(id: row.id) },
+                    onRetry: { Task { await store.refreshAccount(id: row.id) } })
+                    .onDrag { NSItemProvider(object: row.id as NSString) }
+                    .onDrop(of: [.text], delegate: RowDropDelegate(targetID: row.id, store: store))
+            }
+        }
+    }
+
+    private func section(provider: Provider, rows: [AccountRow], recommendedID: String?, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             Text(provider.displayName.uppercased())
                 .font(.caption).fontWeight(.semibold).tracking(0.8).foregroundStyle(.secondary)
             ForEach(rows) { row in
                 AccountRowView(row: row, now: now, cost: store.costByAccount[row.id],
-                               isPinned: store.pinnedAccountID == row.id,
                                isRecommendedAlternative: row.id == recommendedID,
                                alerts: store.config.alerts,
                                history: store.historyByAccount[row.id] ?? [],
-                               onTogglePin: { store.setPinned(id: store.pinnedAccountID == row.id ? nil : row.id) },
+                               onSetPrimary: { store.setPinned(id: row.id) },
                                onRetry: { Task { await store.refreshAccount(id: row.id) } })
                     .onDrag { NSItemProvider(object: row.id as NSString) }
                     .onDrop(of: [.text], delegate: RowDropDelegate(targetID: row.id, store: store))

@@ -13,14 +13,13 @@ struct AccountRowView: View {
     let row: AccountRow
     let now: Date
     let cost: UsageCost?
-    let isPinned: Bool
     let isRecommendedAlternative: Bool
     /// The user's warning marks: printed on the meter, and the gate on every
     /// projected-full cue in the row and its hover card.
     let alerts: AlertsConfig
     /// Stored usage history for the hover sparkline; empty before first record.
     let history: [HistoryEntry]
-    let onTogglePin: () -> Void
+    let onSetPrimary: () -> Void
     let onRetry: () -> Void
 
     @State private var hovering = false
@@ -42,7 +41,7 @@ struct AccountRowView: View {
         // dismiss and never reaches a button. Right-click is a distinct event
         // the popover can't intercept.
         .contextMenu {
-            Button(isPinned ? "Unpin from menu bar" : "Pin to menu bar", action: onTogglePin)
+            Button("Set as primary", action: onSetPrimary)
         }
     }
 
@@ -55,6 +54,7 @@ struct AccountRowView: View {
         let session = snap.worstSession
         let percent = session?.usedPercent ?? 0
         let weekly = snap.worstWeekly?.usedPercent ?? 0
+        let reading = RowPresentation.bindingReading(for: snap)
         let pace = PaceProjection.elapsedFraction(
             resetsAt: session?.resetsAt, startsAt: session?.startsAt, now: now, kind: .session)
         return HStack(spacing: 10) {
@@ -62,8 +62,8 @@ struct AccountRowView: View {
             if isRecommendedAlternative {
                 StateFlag(word: "NEXT")
             }
-            if weekly >= 70, weekly > percent {
-                StateFlag(word: "WK", tint: weekly >= 90 ? .red : .orange)
+            if reading.isWeekly {
+                StateFlag(word: "WK", tint: reading.percent >= 90 ? .red : reading.percent >= 70 ? .orange : nil)
             }
             Spacer(minLength: 8)
             if let risk = RiskPresentation.caption(for: snap, alerts: alerts, now: now) {
@@ -73,8 +73,9 @@ struct AccountRowView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
-            } else if let reset = RowPresentation.resetCaption(
-                resetsAt: session?.resetsAt,
+            } else if let reset = RowPresentation.bindingResetCaption(
+                for: snap,
+                reading: reading,
                 now: now
             ) {
                 Text(reset)
@@ -92,10 +93,12 @@ struct AccountRowView: View {
                 }
             }
             .frame(width: 96)
-            readingColumn(percent: percent)
+            readingColumn(percent: reading.percent)
         }
         .popover(isPresented: $hovering, arrowEdge: .trailing) {
-            hoverCard(snap)
+            AccountHoverCard(
+                label: row.account.label, snap: snap, cost: cost, isPrimary: false,
+                alerts: alerts, history: history, now: now)
         }
     }
 
@@ -105,8 +108,8 @@ struct AccountRowView: View {
             Text("\(Int(percent))%")
                 .font(.system(size: 16))
                 .monospacedDigit()
-                .fontWeight(percent >= 90 ? .bold : percent >= 70 ? .semibold : .regular)
-                .foregroundStyle(readingColor(percent))
+                .fontWeight(MeterStyle.readingWeight(percent))
+                .foregroundStyle(MeterStyle.readingColor(percent))
             if let costCaption = RowPresentation.rowCostCaption(cost) {
                 Text(costCaption)
                     .font(.system(size: 10)).monospacedDigit()
@@ -114,41 +117,6 @@ struct AccountRowView: View {
             }
         }
         .frame(width: 54, alignment: .trailing)
-    }
-
-    private func hoverCard(_ snap: UsageSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Text(row.account.label).font(.title3).fontWeight(.semibold)
-                if isPinned {
-                    Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            // Leading-aligned columns: the values are compound strings, so the
-            // percents the eye scans for line up only from the left.
-            // hoverReadout omits the cost line when there is no data.
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                ForEach(RowPresentation.hoverReadout(snap, cost: cost, alerts: alerts, now: now), id: \.self) { line in
-                    GridRow {
-                        Text(line.label).font(.body).foregroundStyle(.secondary)
-                        Text(line.value).font(.body).monospacedDigit().foregroundStyle(.secondary)
-                    }
-                }
-                if let daily = RowPresentation.dailyCostSeries(cost, now: now) {
-                    GridRow {
-                        Text("30d $").font(.body).foregroundStyle(.secondary)
-                        Sparkline(values: daily, style: .bars).frame(width: 96, height: 14)
-                    }
-                }
-                if let weekly = RowPresentation.weeklySeries(history) {
-                    GridRow {
-                        Text("wk %").font(.body).foregroundStyle(.secondary)
-                        Sparkline(values: weekly, style: .line).frame(width: 96, height: 14)
-                    }
-                }
-            }
-        }
-        .padding(14)
     }
 
     private var loadingRow: some View {
@@ -182,21 +150,10 @@ struct AccountRowView: View {
     }
 
     private var nameAndPin: some View {
-        HStack(spacing: 5) {
-            Text(row.account.label)
-                .font(.system(size: 16, weight: .medium))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            if isPinned {
-                Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
-                    .help("pinned — shown in the menu bar; right-click to change")
-            }
-        }
-    }
-
-    /// Quiet-when-healthy: ink below 70, amber to 90, red past it.
-    private func readingColor(_ severity: Double) -> Color {
-        severity >= 90 ? .red : severity >= 70 ? .orange : .primary
+        Text(row.account.label)
+            .font(.system(size: 16, weight: .medium))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -212,6 +169,7 @@ struct UsageMeter: View {
     /// Alert threshold as a fraction — a printed limit mark, drawn whether or
     /// not alerts are armed, the way a scale stays printed on a dead gauge.
     let thresholdFraction: Double?
+    var height: CGFloat = 8
 
     var body: some View {
         GeometryReader { geo in
@@ -247,7 +205,7 @@ struct UsageMeter: View {
                 }
             }
         }
-        .frame(height: 8)
+        .frame(height: height)
     }
 
     private var fillStyle: AnyShapeStyle {
@@ -263,6 +221,7 @@ struct UsageMeter: View {
 /// follows the weekly window itself, never the session's.
 struct WeeklyTrack: View {
     let percent: Double
+    var height: CGFloat = 3
 
     var body: some View {
         GeometryReader { geo in
@@ -273,7 +232,7 @@ struct WeeklyTrack: View {
                     .frame(width: max(2, geo.size.width * min(percent, 100) / 100))
             }
         }
-        .frame(height: 3)
+        .frame(height: height)
     }
 
     private var fillStyle: AnyShapeStyle {

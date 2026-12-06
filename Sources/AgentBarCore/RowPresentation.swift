@@ -1,5 +1,18 @@
 import Foundation
 
+/// Which rate window drives an account's headline readout and menu-bar icon.
+public struct BindingReading: Sendable, Equatable {
+    public let percent: Double
+    public let tint: Tint
+    public let isWeekly: Bool
+
+    public init(percent: Double, tint: Tint, isWeekly: Bool) {
+        self.percent = percent
+        self.tint = tint
+        self.isWeekly = isWeekly
+    }
+}
+
 /// One row of the hover readout: the measurement's name and its reading.
 public struct ReadoutLine: Sendable, Hashable {
     public let label: String
@@ -175,6 +188,30 @@ public enum RowPresentation {
         return values.count >= 2 ? values : nil
     }
 
+    /// The window driving an account's headline readout: weekly once it hits
+    /// warning level (≥70%) and exceeds session, or when no session window
+    /// exists; otherwise session. Keeps a hot weekly cap from hiding behind
+    /// a calm 0% session number.
+    public static func bindingReading(for snap: UsageSnapshot) -> BindingReading {
+        let session = snap.worstSession?.usedPercent
+        let weekly = snap.worstWeekly?.usedPercent
+        if let weekly, session == nil || (weekly >= 70 && weekly > (session ?? 0)) {
+            return BindingReading(percent: weekly, tint: Aggregation.tint(for: weekly), isWeekly: true)
+        }
+        let percent = session ?? 0
+        return BindingReading(
+            percent: percent,
+            tint: Aggregation.tint(for: percent),
+            isWeekly: false)
+    }
+
+    /// Compact reset countdown matching the binding reading's own window so a
+    /// weekly percent never sits beside a shorter session reset countdown.
+    public static func bindingResetCaption(for snap: UsageSnapshot, reading: BindingReading, now: Date) -> String? {
+        let resetsAt = reading.isWeekly ? snap.worstWeekly?.resetsAt : snap.worstSession?.resetsAt
+        return resetCaption(resetsAt: resetsAt, now: now)
+    }
+
     /// The order to persist after a drag. The pin lifts its row to the front
     /// at render time (`ordered`), so the pinned id must not be baked into
     /// the saved order: keep it at the slot `previousOrder` already had for
@@ -190,15 +227,15 @@ public enum RowPresentation {
 }
 
 public enum IconState: Sendable, Equatable {
-    case normal(percent: Double, tint: Tint)
+    case normal(percent: Double, tint: Tint, isWeekly: Bool = false)
     case allErrored
     case noAccounts
 }
 
 public enum IconStateBuilder {
-    /// Menu-bar number source: the pinned account when it has usable data,
-    /// else the worst session percent across accounts. `◆ !` only when every
-    /// account is errored/stale; `◆ ?` when there is nothing to show at all.
+    /// Menu-bar number source: the primary (pinned) account's binding window
+    /// when usable, else the worst binding window across accounts. `◆ !` only
+    /// when every account is errored/stale; `◆ ?` when nothing is shown.
     public static func build(states: [(id: String, state: AccountState)], pinnedID: String?) -> IconState {
         guard !states.isEmpty else { return .noAccounts }
         let allErrored = states.allSatisfy { entry in
@@ -212,12 +249,19 @@ public enum IconStateBuilder {
         if let pinnedID,
            let pinned = states.first(where: { $0.id == pinnedID }),
            case .ok(let snap) = pinned.state {
-            return .normal(
-                percent: snap.worstSession?.usedPercent ?? 0,
-                tint: Aggregation.tint(
-                    session: snap.worstSession?.usedPercent, weekly: snap.worstWeekly?.usedPercent))
+            let reading = RowPresentation.bindingReading(for: snap)
+            return .normal(percent: reading.percent, tint: reading.tint, isWeekly: reading.isWeekly)
         }
-        let worst = Aggregation.worstSessionPercent(states.map(\.state)) ?? 0
-        return .normal(percent: worst, tint: Aggregation.tint(for: worst))
+        let readings = states.compactMap { entry -> BindingReading? in
+            guard case .ok(let snap) = entry.state else { return nil }
+            return RowPresentation.bindingReading(for: snap)
+        }
+        if let worst = readings.max(by: { lhs, rhs in
+            if lhs.percent != rhs.percent { return lhs.percent < rhs.percent }
+            return lhs.isWeekly && !rhs.isWeekly
+        }) {
+            return .normal(percent: worst.percent, tint: worst.tint, isWeekly: worst.isWeekly)
+        }
+        return .normal(percent: 0, tint: .normal, isWeekly: false)
     }
 }
