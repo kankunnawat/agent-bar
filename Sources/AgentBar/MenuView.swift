@@ -5,8 +5,8 @@ struct MenuView: View {
     let store: UsageStore
     @Environment(\.openSettings) private var openSettings
 
-    static let width: CGFloat = 480
-    static let horizontalPadding: CGFloat = 18
+    static let width: CGFloat = 420
+    static let horizontalPadding: CGFloat = 16
     /// Width each account row gets; rows must lay out within it.
     static let rowWidth = width - 2 * horizontalPadding
 
@@ -15,7 +15,7 @@ struct MenuView: View {
         let shown = store.shownRows
         let primaryRow = store.pinnedAccountID.flatMap { id in shown.first { $0.id == id } }
         let recommended = recommendedIDs(now: now)
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             if shown.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("No accounts found").font(.system(size: MenuMetrics.name)).foregroundStyle(.secondary)
@@ -43,7 +43,7 @@ struct MenuView: View {
             footer
         }
         .padding(.horizontal, Self.horizontalPadding)
-        .padding(.vertical, 16)
+        .padding(.vertical, 14)
         .frame(width: Self.width)
     }
 
@@ -92,7 +92,7 @@ struct MenuView: View {
                     }
                 }
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 if let costLine = RowPresentation.footerCostLine(store.totalCost) {
                     Text(costLine)
                         .font(.system(size: MenuMetrics.caption)).monospacedDigit().foregroundStyle(.secondary)
@@ -129,7 +129,6 @@ struct MenuView: View {
                     .buttonStyle(.borderless)
                     .help("Quit AgentBar")
             }
-            .imageScale(.large)
         }
     }
 }
@@ -137,17 +136,17 @@ struct MenuView: View {
 /// The menu's one size table: every row, flag and footer reads its type and
 /// meter sizes from here, so the whole menu scales from one place.
 enum MenuMetrics {
-    static let name: CGFloat = 16
-    static let reading: CGFloat = 17
-    static let readingColumn: CGFloat = 52
-    static let caption: CGFloat = 13
-    static let flag: CGFloat = 11
-    static let pin: CGFloat = 10
-    static let meterWidth: CGFloat = 120
-    static let meterHeight: CGFloat = 8
+    static let name: CGFloat = 14
+    static let reading: CGFloat = 15
+    static let readingColumn: CGFloat = 46
+    static let caption: CGFloat = 12
+    static let flag: CGFloat = 10
+    static let pin: CGFloat = 9
+    static let meterWidth: CGFloat = 92
+    static let meterHeight: CGFloat = 6
     static let weeklyHeight: CGFloat = 3
-    static let rowGap: CGFloat = 14
-    static let rowHeight: CGFloat = 24
+    static let rowGap: CGFloat = 10
+    static let rowHeight: CGFloat = 21
 }
 
 /// Reorders visually on hover-during-drag (standard SwiftUI move-on-entered

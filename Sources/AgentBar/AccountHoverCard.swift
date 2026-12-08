@@ -14,7 +14,7 @@ struct AccountHoverCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
-                Text(label).font(.system(size: 15, weight: .semibold))
+                Text(label).font(.system(size: 14, weight: .semibold))
                 if isPrimary {
                     Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
@@ -25,20 +25,20 @@ struct AccountHoverCard: View {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
                 ForEach(RowPresentation.hoverReadout(snap, cost: cost, alerts: alerts, now: now), id: \.self) { line in
                     GridRow {
-                        Text(line.label).font(.system(size: 13)).foregroundStyle(.secondary)
-                        Text(line.value).font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary)
+                        Text(line.label).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(line.value).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
                 if let daily = RowPresentation.dailyCostSeries(cost, now: now) {
                     GridRow {
-                        Text("30d $").font(.system(size: 13)).foregroundStyle(.secondary)
-                        Sparkline(values: daily, style: .bars).frame(width: 120, height: 16)
+                        Text("30d $").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Sparkline(values: daily, style: .bars).frame(width: 104, height: 15)
                     }
                 }
                 if let weekly = RowPresentation.weeklySeries(history) {
                     GridRow {
-                        Text("wk %").font(.system(size: 13)).foregroundStyle(.secondary)
-                        Sparkline(values: weekly, style: .line).frame(width: 120, height: 16)
+                        Text("wk %").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Sparkline(values: weekly, style: .line).frame(width: 104, height: 15)
                     }
                 }
             }
