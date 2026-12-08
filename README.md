@@ -5,7 +5,7 @@ A macOS menu bar app that shows Claude Code, Codex, Cursor, and Antigravity usag
 <img src=".github/screenshot.png" width="460" alt="AgentBar dropdown with Claude, Codex, and Cursor accounts, usage meters, and cost estimates">
 
 The menu bar icon shows your primary account (or the most-constrained account in auto mode), using a `W` prefix whenever the reading comes from a weekly window.
-Setting a primary account promotes it to a dual-gauge hero readout at the top of the dropdown while secondary accounts collapse into a compact bank below.
+Setting a primary account moves it to the top of the dropdown list and marks it with a pin.
 The dropdown lists every account with session and weekly meters, reset countdowns, a pace projection, and a usage history sparkline.
 It also shows the Anthropic, OpenAI, and Cursor status pages (Antigravity has none).
 AgentBar can notify you when an account nears a limit and suggest the account with the most headroom.

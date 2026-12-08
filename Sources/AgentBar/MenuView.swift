@@ -5,6 +5,11 @@ struct MenuView: View {
     let store: UsageStore
     @Environment(\.openSettings) private var openSettings
 
+    static let width: CGFloat = 380
+    static let horizontalPadding: CGFloat = 14
+    /// Width each account row gets; rows must lay out within it.
+    static let rowWidth = width - 2 * horizontalPadding
+
     var body: some View {
         let now = Date()
         let shown = store.shownRows
@@ -37,9 +42,9 @@ struct MenuView: View {
             Divider()
             footer
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Self.horizontalPadding)
         .padding(.vertical, 12)
-        .frame(width: 380)
+        .frame(width: Self.width)
     }
 
     private func recommendedIDs(now: Date) -> [Provider: String] {

@@ -49,8 +49,8 @@ struct AccountRowView: View {
     /// One line per account: name, caption (risk projection, else today's
     /// cost and the binding reset), session meter over a thin weekly track,
     /// and the binding percent. A row too wide for the menu sheds the
-    /// cost, then the whole caption, rather than clipping; the hover card
-    /// still carries both. Depth
+    /// cost, then a quiet caption, then truncates the label, rather than
+    /// clipping; the hover card still carries all of it. Depth
     /// (scoped pools, plan, cost history) stays in the hover card.
     private func okRow(_ snap: UsageSnapshot) -> some View {
         let caption = PrimaryPresentation.compactCaption(for: snap, cost: cost, alerts: alerts, now: now)
@@ -61,7 +61,8 @@ struct AccountRowView: View {
             if caption?.isHot == false, let resetOnly {
                 readingLine(snap, caption: .init(text: resetOnly, isHot: false))
             }
-            readingLine(snap, caption: nil)
+            // Last resort, where the label truncates: a risk cue is never shed.
+            readingLine(snap, caption: caption?.isHot == true ? caption : nil)
         }
         .popover(isPresented: $hovering, arrowEdge: .trailing) {
             AccountHoverCard(
@@ -165,8 +166,11 @@ struct AccountRowView: View {
         HStack(spacing: 4) {
             if let prefix = PrimaryPresentation.providerPrefix(for: row.account) {
                 Text("\(prefix) ·").foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            Text(row.account.label).fontWeight(.medium)
+            // The label is the one cell that may truncate, so no account
+            // name can widen a row past the menu's edges.
+            Text(row.account.label).fontWeight(.medium).truncationMode(.tail)
             if isPrimary {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 8)).foregroundStyle(.tertiary)
@@ -175,7 +179,6 @@ struct AccountRowView: View {
         }
         .font(.system(size: 13))
         .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
