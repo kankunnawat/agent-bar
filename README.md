@@ -2,7 +2,7 @@
 
 A macOS menu bar app that shows Claude Code, Codex, Cursor, and Antigravity usage limits across multiple accounts.
 
-<img src=".github/screenshot.png" width="460" alt="AgentBar dropdown with Claude, Codex, and Cursor accounts, usage meters, and cost estimates">
+<img src=".github/screenshot.png" width="380" alt="AgentBar dropdown with Claude, Codex, Cursor, and Antigravity accounts, usage meters, and cost estimates">
 
 The menu bar icon shows your primary account (or the most-constrained account in auto mode), using a `W` prefix whenever the reading comes from a weekly window.
 Setting a primary account moves it to the top of the dropdown list and marks it with a pin.
