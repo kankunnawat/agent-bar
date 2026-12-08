@@ -1,8 +1,7 @@
 import AgentBarCore
 import SwiftUI
 
-/// Shared hover popover card used by full rows, compact secondary rows, and
-/// the primary hero block.
+/// Hover popover card holding the depth each account row leaves out.
 struct AccountHoverCard: View {
     let label: String
     let snap: UsageSnapshot
@@ -15,36 +14,36 @@ struct AccountHoverCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
-                Text(label).font(.title3).fontWeight(.semibold)
+                Text(label).font(.system(size: 13, weight: .semibold))
                 if isPrimary {
-                    Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.secondary)
                 }
             }
             // Leading-aligned columns: the values are compound strings, so the
             // percents the eye scans for line up only from the left.
             // hoverReadout omits the cost line when there is no data.
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
                 ForEach(RowPresentation.hoverReadout(snap, cost: cost, alerts: alerts, now: now), id: \.self) { line in
                     GridRow {
-                        Text(line.label).font(.body).foregroundStyle(.secondary)
-                        Text(line.value).font(.body).monospacedDigit().foregroundStyle(.secondary)
+                        Text(line.label).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(line.value).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
                 if let daily = RowPresentation.dailyCostSeries(cost, now: now) {
                     GridRow {
-                        Text("30d $").font(.body).foregroundStyle(.secondary)
+                        Text("30d $").font(.system(size: 12)).foregroundStyle(.secondary)
                         Sparkline(values: daily, style: .bars).frame(width: 96, height: 14)
                     }
                 }
                 if let weekly = RowPresentation.weeklySeries(history) {
                     GridRow {
-                        Text("wk %").font(.body).foregroundStyle(.secondary)
+                        Text("wk %").font(.system(size: 12)).foregroundStyle(.secondary)
                         Sparkline(values: weekly, style: .line).frame(width: 96, height: 14)
                     }
                 }
             }
         }
-        .padding(14)
+        .padding(12)
     }
 }
 

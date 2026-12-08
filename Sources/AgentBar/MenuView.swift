@@ -10,30 +10,7 @@ struct MenuView: View {
         let shown = store.shownRows
         let primaryRow = store.pinnedAccountID.flatMap { id in shown.first { $0.id == id } }
         let recommended = recommendedIDs(now: now)
-        VStack(alignment: .leading, spacing: 14) {
-            if let primaryRow {
-                let otherRows = shown.filter { $0.id != primaryRow.id }
-                PrimaryHeroView(
-                    row: primaryRow,
-                    now: now,
-                    cost: store.costByAccount[primaryRow.id],
-                    isRecommendedAlternative: recommended[primaryRow.account.provider] == primaryRow.id,
-                    alerts: store.config.alerts,
-                    history: store.historyByAccount[primaryRow.id] ?? [],
-                    onClearPrimary: { store.setPinned(id: nil) },
-                    onRetry: { Task { await store.refreshAccount(id: primaryRow.id) } })
-                if !otherRows.isEmpty {
-                    Divider()
-                    otherSection(rows: otherRows, recommended: recommended, now: now)
-                }
-            } else {
-                ForEach(Provider.allCases, id: \.rawValue) { provider in
-                    let rows = shown.filter { $0.account.provider == provider }
-                    if !rows.isEmpty {
-                        section(provider: provider, rows: rows, recommendedID: recommended[provider], now: now)
-                    }
-                }
-            }
+        VStack(alignment: .leading, spacing: 10) {
             if shown.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("No accounts found").foregroundStyle(.secondary)
@@ -44,12 +21,25 @@ struct MenuView: View {
                         .font(.caption).foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            } else {
+                // One flat list: the primary leads, marked only by its pin.
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(primaryRow.map { [$0] } ?? []) { row in
+                        accountRow(row, isPrimary: true, recommended: recommended, now: now)
+                    }
+                    ForEach(shown.filter { $0.id != primaryRow?.id }) { row in
+                        accountRow(row, isPrimary: false, recommended: recommended, now: now)
+                            .onDrag { NSItemProvider(object: row.id as NSString) }
+                            .onDrop(of: [.text], delegate: RowDropDelegate(targetID: row.id, store: store))
+                    }
+                }
             }
             Divider()
             footer
         }
-        .padding(16)
-        .frame(width: 460)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(width: 360)
     }
 
     private func recommendedIDs(now: Date) -> [Provider: String] {
@@ -65,46 +55,19 @@ struct MenuView: View {
         return map
     }
 
-    private func otherSection(rows: [AccountRow], recommended: [Provider: String], now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("OTHER")
-                    .font(.caption).fontWeight(.semibold).tracking(0.8).foregroundStyle(.secondary)
-                Spacer()
-                Text("\(rows.count) \(rows.count == 1 ? "account" : "accounts")")
-                    .font(.caption2).foregroundStyle(.tertiary)
-            }
-            ForEach(rows) { row in
-                CompactAccountRowView(
-                    row: row,
-                    now: now,
-                    cost: store.costByAccount[row.id],
-                    isRecommendedAlternative: recommended[row.account.provider] == row.id,
-                    alerts: store.config.alerts,
-                    history: store.historyByAccount[row.id] ?? [],
-                    onSetPrimary: { store.setPinned(id: row.id) },
-                    onRetry: { Task { await store.refreshAccount(id: row.id) } })
-                    .onDrag { NSItemProvider(object: row.id as NSString) }
-                    .onDrop(of: [.text], delegate: RowDropDelegate(targetID: row.id, store: store))
-            }
-        }
-    }
-
-    private func section(provider: Provider, rows: [AccountRow], recommendedID: String?, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(provider.displayName.uppercased())
-                .font(.caption).fontWeight(.semibold).tracking(0.8).foregroundStyle(.secondary)
-            ForEach(rows) { row in
-                AccountRowView(row: row, now: now, cost: store.costByAccount[row.id],
-                               isRecommendedAlternative: row.id == recommendedID,
-                               alerts: store.config.alerts,
-                               history: store.historyByAccount[row.id] ?? [],
-                               onSetPrimary: { store.setPinned(id: row.id) },
-                               onRetry: { Task { await store.refreshAccount(id: row.id) } })
-                    .onDrag { NSItemProvider(object: row.id as NSString) }
-                    .onDrop(of: [.text], delegate: RowDropDelegate(targetID: row.id, store: store))
-            }
-        }
+    private func accountRow(
+        _ row: AccountRow, isPrimary: Bool, recommended: [Provider: String], now: Date
+    ) -> some View {
+        AccountRowView(
+            row: row,
+            now: now,
+            cost: store.costByAccount[row.id],
+            isPrimary: isPrimary,
+            isRecommendedAlternative: recommended[row.account.provider] == row.id,
+            alerts: store.config.alerts,
+            history: store.historyByAccount[row.id] ?? [],
+            onTogglePrimary: { store.setPinned(id: isPrimary ? nil : row.id) },
+            onRetry: { Task { await store.refreshAccount(id: row.id) } })
     }
 
     private var footer: some View {
@@ -124,18 +87,18 @@ struct MenuView: View {
                     }
                 }
             }
-            // Limits and cost are peers: the combined total reads at body
-            // strength, not as footer telemetry.
-            if let costLine = RowPresentation.footerCostLine(store.totalCost) {
-                Text(costLine)
-                    .font(.callout).monospacedDigit().foregroundStyle(.secondary)
-            }
             HStack {
-                if let last = store.lastRefreshed {
-                    Text("refreshed \(last.formatted(date: .omitted, time: .shortened))")
-                        .font(.caption).foregroundStyle(.tertiary)
+                if let costLine = RowPresentation.footerCostLine(store.totalCost) {
+                    Text(costLine)
+                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
+                if let last = store.lastRefreshed {
+                    Text(last.formatted(date: .omitted, time: .shortened))
+                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(.tertiary)
+                        .help("Last refreshed")
+                }
                 Button {
                     Task { await store.refreshNow() }
                 } label: {

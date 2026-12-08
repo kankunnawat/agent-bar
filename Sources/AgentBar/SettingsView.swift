@@ -25,7 +25,7 @@ struct SettingsView: View {
                         Text(pickerLabel(row.account)).tag(Optional(row.account.id))
                     }
                 }
-                .help("Shown in the menu bar and pinned as the top hero readout in the dropdown.")
+                .help("Shown in the menu bar and pinned at the top of the dropdown.")
                 Picker("Refresh every", selection: store.refreshIntervalBinding) {
                     Text("1 min").tag(60)
                     Text("2 min").tag(120)

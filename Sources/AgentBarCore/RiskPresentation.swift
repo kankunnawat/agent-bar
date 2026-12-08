@@ -24,22 +24,6 @@ public enum RiskPresentation {
         return formatProjection(risk, prefix: prefix, now: now)
     }
 
-    /// Compact projected-full cue for a single rate window (`FULL 9:20`
-    /// or `FULL`), without a dimension prefix — used on dedicated hero gauges
-    /// and secondary-pool items so a warning always belongs to the pool it
-    /// sits beside.
-    public static func windowCaption(
-        for window: RateWindow,
-        kind: WindowKind,
-        alerts: AlertsConfig,
-        now: Date
-    ) -> String? {
-        guard window.usedPercent >= alerts.threshold(for: kind),
-              let risk = projection(window: window, kind: kind, now: now)
-        else { return nil }
-        return formatProjection(risk, prefix: "FULL", now: now)
-    }
-
     private static func formatProjection(_ risk: Projection, prefix: String, now: Date) -> String {
         guard risk.fullAt > now else { return prefix }
         let countdown = RowPresentation.resetCaption(resetsAt: risk.fullAt, now: now)

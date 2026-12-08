@@ -385,16 +385,4 @@ import Testing
         #expect(RowPresentation.resetCaption(
             resetsAt: now.addingTimeInterval(25 * 3600), now: now) == nil)
     }
-
-    @Test func rowCostCaptionShowsTodayOnly() {
-        #expect(RowPresentation.rowCostCaption(UsageCost(today: 6.4, thirtyDay: 118)) == "$6.40")
-        #expect(RowPresentation.rowCostCaption(UsageCost(today: 123.4, thirtyDay: 900)) == "$123")
-        // Data exists but today is genuinely zero: honest $0.00, not omitted.
-        #expect(RowPresentation.rowCostCaption(UsageCost(today: 0, thirtyDay: 42)) == "$0.00")
-    }
-
-    @Test func rowCostCaptionOmittedWithoutData() {
-        #expect(RowPresentation.rowCostCaption(nil) == nil)
-        #expect(RowPresentation.rowCostCaption(.zero) == nil)
-    }
 }

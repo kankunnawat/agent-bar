@@ -84,14 +84,6 @@ public enum RowPresentation {
         return "\(minutes / 60):" + String(format: "%02d", minutes % 60)
     }
 
-    /// Row cost caption: today's estimate alone ("$6.40"), under the percent
-    /// reading. nil when there is no cost data at all — the row omits the
-    /// caption rather than faking $0.
-    public static func rowCostCaption(_ cost: UsageCost?) -> String? {
-        guard let cost, !cost.isZero else { return nil }
-        return dollars(cost.today)
-    }
-
     private static func dollars(_ value: Double) -> String {
         value >= 100 ? String(format: "$%.0f", value) : String(format: "$%.2f", value)
     }
@@ -203,6 +195,15 @@ public enum RowPresentation {
             percent: percent,
             tint: Aggregation.tint(for: percent),
             isWeekly: false)
+    }
+
+    /// The window a row's main meter draws: the session window, else the
+    /// weekly one, so a weekly-only account never shows an empty meter beside
+    /// its weekly percent. nil when the snapshot has no window at all.
+    public static func meterWindow(for snap: UsageSnapshot) -> (window: RateWindow, kind: WindowKind)? {
+        if let session = snap.worstSession { return (session, .session) }
+        if let weekly = snap.worstWeekly { return (weekly, .weekly) }
+        return nil
     }
 
     /// Compact reset countdown matching the binding reading's own window so a

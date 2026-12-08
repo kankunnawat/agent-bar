@@ -5,21 +5,21 @@ import SwiftUI
 // until a limit approaches. OWN-WORLD: ink on system material; amber ≥70,
 // red ≥90, no green anywhere; tabular numerals; graticule ticks; word-flags
 // for degraded states. STORY: the user reads the level like a meter and only
-// sees color when action nears. FIRST VIEWPORT: name · graticule meter ·
-// percent reading, aligned as a readout bank. FORM: fused "bench
-// oscilloscope" (assigned, seed 33ea1a4a) × "ligne claire" restraint,
-// user-pinned 2026-07-25.
+// sees color when action nears. FORM: fused "bench oscilloscope" (assigned,
+// seed 33ea1a4a) × "ligne claire" restraint, user-pinned 2026-07-25; one
+// list, one row height, the primary marked only by a pin (2026-12-08).
 struct AccountRowView: View {
     let row: AccountRow
     let now: Date
     let cost: UsageCost?
+    let isPrimary: Bool
     let isRecommendedAlternative: Bool
     /// The user's warning marks: printed on the meter, and the gate on every
     /// projected-full cue in the row and its hover card.
     let alerts: AlertsConfig
     /// Stored usage history for the hover sparkline; empty before first record.
     let history: [HistoryEntry]
-    let onSetPrimary: () -> Void
+    let onTogglePrimary: () -> Void
     let onRetry: () -> Void
 
     @State private var hovering = false
@@ -35,125 +35,130 @@ struct AccountRowView: View {
             case .signedOut: messageRow("not signed in — open the app and sign in", flag: "SIGNED OUT")
             }
         }
+        .frame(minHeight: 18)
         .onHover { hovering = $0 }
         // Pinning lives in a right-click menu, not an in-row button: the hover
         // popover is transient, so a click on the row is swallowed as a
         // dismiss and never reaches a button. Right-click is a distinct event
         // the popover can't intercept.
         .contextMenu {
-            Button("Set as primary", action: onSetPrimary)
+            Button(isPrimary ? "Clear primary" : "Set as primary", action: onTogglePrimary)
         }
     }
 
-    /// One meter bank per row: session meter over a thin always-on weekly
-    /// track, a compact reset countdown before it, and a two-line reading
-    /// (percent over today's cost). Hues follow the existing rules: the
-    /// session meter carries worst-of-both, the weekly track and each number
-    /// wear only their own window's severity. Depth stays in the hover card.
+    /// One line per account: name, caption (risk projection, else today's
+    /// cost and the binding reset), session meter over a thin weekly track,
+    /// and the binding percent. The session meter carries worst-of-both hue;
+    /// the weekly track and the number wear only their own severity. Depth
+    /// (scoped pools, plan, cost history) stays in the hover card.
     private func okRow(_ snap: UsageSnapshot) -> some View {
-        let session = snap.worstSession
-        let percent = session?.usedPercent ?? 0
-        let weekly = snap.worstWeekly?.usedPercent ?? 0
+        let meter = RowPresentation.meterWindow(for: snap)
+        let meterKind = meter?.kind ?? .session
+        let meterPercent = meter?.window.usedPercent ?? 0
+        let weeklyPercent = snap.worstWeekly?.usedPercent ?? 0
         let reading = RowPresentation.bindingReading(for: snap)
         let pace = PaceProjection.elapsedFraction(
-            resetsAt: session?.resetsAt, startsAt: session?.startsAt, now: now, kind: .session)
+            resetsAt: meter?.window.resetsAt, startsAt: meter?.window.startsAt, now: now, kind: meterKind)
+        let caption = PrimaryPresentation.compactCaption(for: snap, cost: cost, alerts: alerts, now: now)
         return HStack(spacing: 10) {
-            nameAndPin
+            name
             if isRecommendedAlternative {
                 StateFlag(word: "NEXT")
             }
             if reading.isWeekly {
                 StateFlag(word: "WK", tint: reading.percent >= 90 ? .red : reading.percent >= 70 ? .orange : nil)
             }
-            Spacer(minLength: 8)
-            if let risk = RiskPresentation.caption(for: snap, alerts: alerts, now: now) {
-                Text(risk)
-                    .font(.caption.weight(.semibold))
+            Spacer(minLength: 6)
+            if let caption {
+                Text(caption.text)
+                    .font(.system(size: 11, weight: caption.isHot ? .semibold : .regular))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            } else if let reset = RowPresentation.bindingResetCaption(
-                for: snap,
-                reading: reading,
-                now: now
-            ) {
-                Text(reset)
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(caption.isHot ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            VStack(spacing: 3) {
-                UsageMeter(percent: percent, severity: max(percent, weekly), paceFraction: pace,
-                           thresholdFraction: alerts.sessionThresholdPercent / 100)
-                if snap.worstWeekly != nil {
-                    WeeklyTrack(percent: weekly)
+            VStack(spacing: 2) {
+                UsageMeter(
+                    percent: meterPercent, severity: max(meterPercent, weeklyPercent), paceFraction: pace,
+                    thresholdFraction: alerts.threshold(for: meterKind) / 100)
+                if meterKind == .session, snap.worstWeekly != nil {
+                    WeeklyTrack(percent: weeklyPercent)
                 }
             }
-            .frame(width: 96)
-            readingColumn(percent: reading.percent)
+            .frame(width: 64)
+            Text("\(Int(reading.percent))%")
+                .font(.system(size: 13))
+                .monospacedDigit()
+                .fontWeight(MeterStyle.readingWeight(reading.percent, base: .medium))
+                .foregroundStyle(MeterStyle.readingColor(reading.percent))
+                .frame(width: 38, alignment: .trailing)
         }
         .popover(isPresented: $hovering, arrowEdge: .trailing) {
             AccountHoverCard(
-                label: row.account.label, snap: snap, cost: cost, isPrimary: false,
+                label: row.account.label, snap: snap, cost: cost, isPrimary: isPrimary,
                 alerts: alerts, history: history, now: now)
         }
     }
 
-    /// Percent reading with today's cost beneath it — the row's readout bank.
-    private func readingColumn(percent: Double) -> some View {
-        VStack(alignment: .trailing, spacing: 1) {
-            Text("\(Int(percent))%")
-                .font(.system(size: 16))
-                .monospacedDigit()
-                .fontWeight(MeterStyle.readingWeight(percent))
-                .foregroundStyle(MeterStyle.readingColor(percent))
-            if let costCaption = RowPresentation.rowCostCaption(cost) {
-                Text(costCaption)
-                    .font(.system(size: 10)).monospacedDigit()
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .frame(width: 54, alignment: .trailing)
-    }
-
     private var loadingRow: some View {
         HStack(spacing: 10) {
-            nameAndPin
+            name
             Spacer()
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.mini)
         }
     }
 
-    /// stale/error: instrument flag on the name line, message on its own
-    /// caption line; the whole row is tappable to retry. The retry glyph
+    /// stale/error: the message rides the name line as a caption beside the
+    /// instrument flag when it fits, else drops to its own line so it is
+    /// never cut. The whole row is tappable to retry; the retry glyph
     /// brightens on hover so the affordance is discoverable.
     private func messageRow(_ message: String, flag: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 10) {
-                nameAndPin
-                Spacer()
-                StateFlag(word: flag)
-                Image(systemName: "arrow.clockwise")
-                    .font(.caption)
-                    .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+        let caption = Text(message).font(.system(size: 11)).foregroundStyle(.tertiary)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                name
+                Spacer(minLength: 6)
+                caption.lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                retryFlag(flag)
             }
-            Text(message)
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    name
+                    Spacer(minLength: 6)
+                    retryFlag(flag)
+                }
+                caption.fixedSize(horizontal: false, vertical: true)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture { onRetry() }
         .help("Click to retry")
     }
 
-    private var nameAndPin: some View {
-        Text(row.account.label)
-            .font(.system(size: 16, weight: .medium))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
+    private func retryFlag(_ flag: String) -> some View {
+        HStack(spacing: 6) {
+            StateFlag(word: flag)
+            Image(systemName: "arrow.clockwise")
+                .font(.caption2)
+                .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+        }
+    }
+
+    private var name: some View {
+        HStack(spacing: 4) {
+            if let prefix = PrimaryPresentation.providerPrefix(for: row.account) {
+                Text("\(prefix) ·").foregroundStyle(.secondary)
+            }
+            Text(row.account.label).fontWeight(.medium)
+            if isPrimary {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 8)).foregroundStyle(.tertiary)
+                    .help("primary — shown in the menu bar; right-click to clear")
+            }
+        }
+        .font(.system(size: 13))
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -169,7 +174,7 @@ struct UsageMeter: View {
     /// Alert threshold as a fraction — a printed limit mark, drawn whether or
     /// not alerts are armed, the way a scale stays printed on a dead gauge.
     let thresholdFraction: Double?
-    var height: CGFloat = 8
+    var height: CGFloat = 5
 
     var body: some View {
         GeometryReader { geo in
@@ -184,7 +189,7 @@ struct UsageMeter: View {
                 ForEach([0.25, 0.5, 0.75], id: \.self) { tick in
                     let x = geo.size.width * tick
                     Rectangle()
-                        .fill(x <= fillWidth ? Color.black.opacity(0.3) : Color.primary.opacity(0.18))
+                        .fill(x <= fillWidth ? Color.black.opacity(0.3) : Color.primary.opacity(0.12))
                         .frame(width: 1)
                         .offset(x: x - 0.5)
                 }
@@ -216,12 +221,12 @@ struct UsageMeter: View {
 }
 
 /// Thin always-on weekly companion under the session meter: the same
-/// instrument window at 3pt, no ticks — the WK annunciator still names
+/// instrument window at 2pt, no ticks — the WK annunciator still names
 /// weekly when it binds; this track just keeps the level readable. Hue
 /// follows the weekly window itself, never the session's.
 struct WeeklyTrack: View {
     let percent: Double
-    var height: CGFloat = 3
+    var height: CGFloat = 2
 
     var body: some View {
         GeometryReader { geo in
