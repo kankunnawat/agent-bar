@@ -35,7 +35,7 @@ struct AccountRowView: View {
             case .signedOut: messageRow("not signed in — open the app and sign in", flag: "SIGNED OUT")
             }
         }
-        .frame(minHeight: 18)
+        .frame(minHeight: MenuMetrics.rowHeight)
         .onHover { hovering = $0 }
         // Pinning lives in a right-click menu, not an in-row button: the hover
         // popover is transient, so a click on the row is swallowed as a
@@ -73,18 +73,20 @@ struct AccountRowView: View {
 
     private func readingLine(_ snap: UsageSnapshot, caption: PrimaryPresentation.CompactCaption?) -> some View {
         let reading = RowPresentation.bindingReading(for: snap)
-        return HStack(spacing: 8) {
+        return HStack(spacing: 10) {
             name
             if isRecommendedAlternative {
-                StateFlag(word: "NEXT")
+                StateFlag(word: "NEXT", size: MenuMetrics.flag)
             }
             if reading.isWeekly {
-                StateFlag(word: "WK", tint: reading.percent >= 90 ? .red : reading.percent >= 70 ? .orange : nil)
+                StateFlag(
+                    word: "WK", tint: reading.percent >= 90 ? .red : reading.percent >= 70 ? .orange : nil,
+                    size: MenuMetrics.flag)
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
             if let caption {
                 Text(caption.text)
-                    .font(.system(size: 11, weight: caption.isHot ? .semibold : .regular))
+                    .font(.system(size: MenuMetrics.caption, weight: caption.isHot ? .semibold : .regular))
                     .monospacedDigit()
                     .foregroundStyle(caption.isHot ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                     .lineLimit(1)
@@ -92,11 +94,11 @@ struct AccountRowView: View {
             }
             meterBank(snap)
             Text("\(Int(reading.percent))%")
-                .font(.system(size: 13))
+                .font(.system(size: MenuMetrics.reading))
                 .monospacedDigit()
                 .fontWeight(MeterStyle.readingWeight(reading.percent, base: .medium))
                 .foregroundStyle(MeterStyle.readingColor(reading.percent))
-                .frame(width: 38, alignment: .trailing)
+                .frame(width: MenuMetrics.readingColumn, alignment: .trailing)
         }
     }
 
@@ -110,22 +112,22 @@ struct AccountRowView: View {
         let weeklyPercent = snap.worstWeekly?.usedPercent ?? 0
         let pace = PaceProjection.elapsedFraction(
             resetsAt: meter?.window.resetsAt, startsAt: meter?.window.startsAt, now: now, kind: meterKind)
-        return VStack(spacing: 2) {
+        return VStack(spacing: 3) {
             UsageMeter(
                 percent: meterPercent, severity: max(meterPercent, weeklyPercent), paceFraction: pace,
-                thresholdFraction: alerts.threshold(for: meterKind) / 100)
+                thresholdFraction: alerts.threshold(for: meterKind) / 100, height: MenuMetrics.meterHeight)
             if meterKind == .session, snap.worstWeekly != nil {
-                WeeklyTrack(percent: weeklyPercent)
+                WeeklyTrack(percent: weeklyPercent, height: MenuMetrics.weeklyHeight)
             }
         }
-        .frame(width: 64)
+        .frame(width: MenuMetrics.meterWidth)
     }
 
     private var loadingRow: some View {
         HStack(spacing: 10) {
             name
             Spacer()
-            ProgressView().controlSize(.mini)
+            ProgressView().controlSize(.small)
         }
     }
 
@@ -135,23 +137,24 @@ struct AccountRowView: View {
     /// fits, else drops to its own line so it is never cut. The whole row is
     /// tappable to retry; the glyph brightens on hover.
     private func messageRow(_ message: String, flag: String) -> some View {
-        let caption = Text(message).font(.system(size: 11)).foregroundStyle(.tertiary)
+        let caption = Text(message).font(.system(size: MenuMetrics.caption)).foregroundStyle(.tertiary)
         let retry = Image(systemName: "arrow.clockwise")
-            .font(.caption2)
+            .font(.system(size: MenuMetrics.caption))
+            .frame(width: MenuMetrics.readingColumn, alignment: .trailing)
             .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 name
-                StateFlag(word: flag)
-                Spacer(minLength: 6)
+                StateFlag(word: flag, size: MenuMetrics.flag)
+                Spacer(minLength: 8)
                 caption.lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 retry
             }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 10) {
                     name
-                    StateFlag(word: flag)
-                    Spacer(minLength: 6)
+                    StateFlag(word: flag, size: MenuMetrics.flag)
+                    Spacer(minLength: 8)
                     retry
                 }
                 caption.fixedSize(horizontal: false, vertical: true)
@@ -163,7 +166,7 @@ struct AccountRowView: View {
     }
 
     private var name: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             if let prefix = PrimaryPresentation.providerPrefix(for: row.account) {
                 Text("\(prefix) ·").foregroundStyle(.secondary)
                     .fixedSize(horizontal: true, vertical: false)
@@ -173,11 +176,11 @@ struct AccountRowView: View {
             Text(row.account.label).fontWeight(.medium).truncationMode(.tail)
             if isPrimary {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 8)).foregroundStyle(.tertiary)
+                    .font(.system(size: MenuMetrics.pin)).foregroundStyle(.tertiary)
                     .help("primary — shown in the menu bar; right-click to clear")
             }
         }
-        .font(.system(size: 13))
+        .font(.system(size: MenuMetrics.name))
         .lineLimit(1)
     }
 }
@@ -200,8 +203,8 @@ struct UsageMeter: View {
         GeometryReader { geo in
             let fillWidth = max(2, geo.size.width * min(percent, 100) / 100)
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2).fill(.quaternary)
-                RoundedRectangle(cornerRadius: 2)
+                RoundedRectangle(cornerRadius: 2.5).fill(.quaternary)
+                RoundedRectangle(cornerRadius: 2.5)
                     .fill(fillStyle)
                     .frame(width: fillWidth)
                 // Ticks covered by the fill render as dark notches so the

@@ -5,8 +5,8 @@ struct MenuView: View {
     let store: UsageStore
     @Environment(\.openSettings) private var openSettings
 
-    static let width: CGFloat = 380
-    static let horizontalPadding: CGFloat = 14
+    static let width: CGFloat = 480
+    static let horizontalPadding: CGFloat = 18
     /// Width each account row gets; rows must lay out within it.
     static let rowWidth = width - 2 * horizontalPadding
 
@@ -15,20 +15,20 @@ struct MenuView: View {
         let shown = store.shownRows
         let primaryRow = store.pinnedAccountID.flatMap { id in shown.first { $0.id == id } }
         let recommended = recommendedIDs(now: now)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             if shown.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("No accounts found").foregroundStyle(.secondary)
+                    Text("No accounts found").font(.system(size: MenuMetrics.name)).foregroundStyle(.secondary)
                     Text("""
                         AgentBar looks for Claude, Codex, Cursor, and Antigravity sign-ins. \
                         Add a Claude or Codex folder manually in Settings.
                         """)
-                        .font(.caption).foregroundStyle(.tertiary)
+                        .font(.system(size: MenuMetrics.caption)).foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 // One flat list: the primary leads, marked only by its pin.
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: MenuMetrics.rowGap) {
                     ForEach(primaryRow.map { [$0] } ?? []) { row in
                         accountRow(row, isPrimary: true, recommended: recommended, now: now)
                     }
@@ -43,7 +43,7 @@ struct MenuView: View {
             footer
         }
         .padding(.horizontal, Self.horizontalPadding)
-        .padding(.vertical, 12)
+        .padding(.vertical, 16)
         .frame(width: Self.width)
     }
 
@@ -85,23 +85,23 @@ struct MenuView: View {
                             Label("\(provider.statusName) \(incident)",
                                   systemImage: status.indicator == .critical
                                       ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                                .font(.caption.weight(.semibold))
+                                .font(.system(size: MenuMetrics.caption, weight: .semibold))
                                 .foregroundStyle(status.indicator == .critical ? .red : .orange)
                                 .help(status.description)
                         }
                     }
                 }
             }
-            HStack {
+            HStack(spacing: 12) {
                 if let costLine = RowPresentation.footerCostLine(store.totalCost) {
                     Text(costLine)
-                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
+                        .font(.system(size: MenuMetrics.caption)).monospacedDigit().foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 Spacer()
                 if let last = store.lastRefreshed {
                     Text(last.formatted(date: .omitted, time: .shortened))
-                        .font(.system(size: 11)).monospacedDigit().foregroundStyle(.tertiary)
+                        .font(.system(size: MenuMetrics.caption)).monospacedDigit().foregroundStyle(.tertiary)
                         .help("Last refreshed")
                 }
                 Button {
@@ -115,7 +115,7 @@ struct MenuView: View {
                 }
                     .buttonStyle(.borderless)
                     .disabled(store.isRefreshing)
-                    .frame(width: 20)
+                    .frame(width: 22)
                     .help("Refresh now")
                 Button {
                     // LSUIElement apps are never "active", so the Settings
@@ -129,8 +129,25 @@ struct MenuView: View {
                     .buttonStyle(.borderless)
                     .help("Quit AgentBar")
             }
+            .imageScale(.large)
         }
     }
+}
+
+/// The menu's one size table: every row, flag and footer reads its type and
+/// meter sizes from here, so the whole menu scales from one place.
+enum MenuMetrics {
+    static let name: CGFloat = 16
+    static let reading: CGFloat = 17
+    static let readingColumn: CGFloat = 52
+    static let caption: CGFloat = 13
+    static let flag: CGFloat = 11
+    static let pin: CGFloat = 10
+    static let meterWidth: CGFloat = 120
+    static let meterHeight: CGFloat = 8
+    static let weeklyHeight: CGFloat = 3
+    static let rowGap: CGFloat = 14
+    static let rowHeight: CGFloat = 24
 }
 
 /// Reorders visually on hover-during-drag (standard SwiftUI move-on-entered

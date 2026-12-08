@@ -7,14 +7,16 @@ import SwiftUI
 struct StateFlag: View {
     let word: String
     var tint: Color?
+    /// Point size; nil keeps the system caption2 (Settings).
+    var size: CGFloat?
 
     var body: some View {
         Text(word)
-            .font(.caption2.weight(.semibold))
+            .font(size.map { .system(size: $0, weight: .semibold) } ?? .caption2.weight(.semibold))
             .tracking(0.8)
             .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
+            .padding(.horizontal, size == nil ? 5 : 6)
+            .padding(.vertical, size == nil ? 1 : 2)
             .overlay(RoundedRectangle(cornerRadius: 3)
                 .strokeBorder(tint.map { AnyShapeStyle($0.opacity(0.5)) } ?? AnyShapeStyle(.quaternary),
                               lineWidth: 1))

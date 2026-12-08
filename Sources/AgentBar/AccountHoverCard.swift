@@ -12,38 +12,38 @@ struct AccountHoverCard: View {
     let now: Date
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
-                Text(label).font(.system(size: 13, weight: .semibold))
+                Text(label).font(.system(size: 15, weight: .semibold))
                 if isPrimary {
-                    Image(systemName: "pin.fill").font(.system(size: 8)).foregroundStyle(.secondary)
+                    Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
             // Leading-aligned columns: the values are compound strings, so the
             // percents the eye scans for line up only from the left.
             // hoverReadout omits the cost line when there is no data.
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 3) {
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
                 ForEach(RowPresentation.hoverReadout(snap, cost: cost, alerts: alerts, now: now), id: \.self) { line in
                     GridRow {
-                        Text(line.label).font(.system(size: 12)).foregroundStyle(.secondary)
-                        Text(line.value).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                        Text(line.label).font(.system(size: 13)).foregroundStyle(.secondary)
+                        Text(line.value).font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
                 if let daily = RowPresentation.dailyCostSeries(cost, now: now) {
                     GridRow {
-                        Text("30d $").font(.system(size: 12)).foregroundStyle(.secondary)
-                        Sparkline(values: daily, style: .bars).frame(width: 96, height: 14)
+                        Text("30d $").font(.system(size: 13)).foregroundStyle(.secondary)
+                        Sparkline(values: daily, style: .bars).frame(width: 120, height: 16)
                     }
                 }
                 if let weekly = RowPresentation.weeklySeries(history) {
                     GridRow {
-                        Text("wk %").font(.system(size: 12)).foregroundStyle(.secondary)
-                        Sparkline(values: weekly, style: .line).frame(width: 96, height: 14)
+                        Text("wk %").font(.system(size: 13)).foregroundStyle(.secondary)
+                        Sparkline(values: weekly, style: .line).frame(width: 120, height: 16)
                     }
                 }
             }
         }
-        .padding(12)
+        .padding(14)
     }
 }
 
