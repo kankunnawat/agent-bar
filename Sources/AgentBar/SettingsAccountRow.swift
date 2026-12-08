@@ -1,9 +1,10 @@
 import AgentBarCore
 import SwiftUI
 
-/// One account in Settings: rename-in-place name over the folder path, a
-/// state flag when degraded, provider badge, and hover-revealed controls.
-/// Hidden accounts render dimmed and restore to full strength while hovered.
+/// One account in Settings: provider-prefixed name (rename in place) over the
+/// folder path, a state flag beside the name when degraded, then pin, show/hide, and remove.
+/// Controls stay visible so the row never shifts; hidden accounts render
+/// dimmed and restore to full strength while hovered.
 struct SettingsAccountRow: View {
     let row: AccountRow
     let store: UsageStoreSettingsAdapter
@@ -13,79 +14,90 @@ struct SettingsAccountRow: View {
     @State private var draft = ""
     @FocusState private var nameFocused: Bool
 
+    private var isPrimary: Bool { store.store.config.pinnedAccountID == row.account.id }
+
     var body: some View {
         HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 nameLine
-                Text((row.account.path as NSString).abbreviatingWithTildeInPath)
-                    .font(.caption).foregroundStyle(.tertiary)
+                Text(caption)
+                    .font(.system(size: 11)).foregroundStyle(.tertiary)
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)
-            if let flag = stateFlagWord {
-                StateFlag(word: flag)
-            }
-            providerBadge
             controls
         }
-        .padding(.vertical, 2)
         .opacity(row.account.hidden && !hovering ? 0.45 : 1)
         .animation(.easeOut(duration: 0.15), value: hovering)
         .animation(.easeOut(duration: 0.15), value: row.account.hidden)
         .onHover { hovering = $0 }
         .help(row.account.path)
+        .contextMenu {
+            Button("Rename") { beginRename() }
+            Button(isPrimary ? "Clear primary" : "Set as primary") { store.togglePinned(row.account) }
+        }
     }
 
-    @ViewBuilder private var nameLine: some View {
-        if editing {
-            TextField("Name", text: $draft)
-                .textFieldStyle(.plain)
-                .fontWeight(.medium)
-                .focused($nameFocused)
-                .onSubmit { commitRename() }
-                .onExitCommand { editing = false } // Esc cancels: the guard in commitRename skips the focus-loss commit
-                .onChange(of: nameFocused) { _, focused in
-                    if !focused { commitRename() }
-                }
-        } else {
-            Text(row.account.label)
-                .fontWeight(.medium)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) { beginRename() }
+    private var caption: String {
+        row.account.hidden
+            ? "hidden from the menu and totals"
+            : (row.account.path as NSString).abbreviatingWithTildeInPath
+    }
+
+    private var nameLine: some View {
+        HStack(spacing: 4) {
+            if let prefix = PrimaryPresentation.providerPrefix(for: row.account) {
+                Text("\(prefix) ·").foregroundStyle(.secondary)
+            }
+            if editing {
+                TextField("Name", text: $draft)
+                    .textFieldStyle(.plain)
+                    .fontWeight(.medium)
+                    .focused($nameFocused)
+                    .onSubmit { commitRename() }
+                    .onExitCommand { editing = false } // Esc cancels: the guard in commitRename skips the focus-loss commit
+                    .onChange(of: nameFocused) { _, focused in
+                        if !focused { commitRename() }
+                    }
+            } else {
+                Text(row.account.label)
+                    .fontWeight(.medium)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { beginRename() }
+                    .help("Double-click to rename")
+            }
+            if let flag = stateFlagWord {
+                StateFlag(word: flag)
+            }
         }
+        .lineLimit(1)
     }
 
     private var controls: some View {
-        HStack(spacing: 6) {
-            Button { beginRename() } label: { Image(systemName: "pencil") }
-                .opacity(hovering && !editing ? 1 : 0)
-                .allowsHitTesting(hovering && !editing)
-                .help("Rename (or double-click the name)")
+        HStack(spacing: 8) {
+            Button { store.togglePinned(row.account) } label: {
+                Image(systemName: isPrimary ? "pin.fill" : "pin")
+            }
+            .foregroundStyle(isPrimary ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+            .help(isPrimary ? "Primary — click to clear" : "Set as primary: shown in the menu bar and first in the menu")
             Button { store.toggleHidden(row.account) } label: {
                 Image(systemName: row.account.hidden ? "eye.slash" : "eye")
             }
-            .foregroundStyle(hovering ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
-            .help(row.account.hidden ? "Show in the dropdown" : "Hide from the dropdown and totals")
-            if store.isManual(row.account) {
-                Button { store.removeManualFolder(row.account) } label: {
-                    Image(systemName: "xmark.circle")
-                }
-                .opacity(hovering ? 1 : 0)
-                .allowsHitTesting(hovering)
-                .help("Remove this folder from AgentBar")
-            }
-        }
-        .buttonStyle(.borderless)
-    }
-
-    /// No-Identity-Hue Rule: provider badges are neutral ink so state hues
-    /// stay unambiguous.
-    private var providerBadge: some View {
-        Text(row.account.provider.displayName)
-            .font(.caption2.weight(.semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(.quaternary, in: Capsule())
+            .help(row.account.hidden ? "Show in the menu" : "Hide from the menu and totals")
+            // The remove slot is always reserved so pin and eye line up as
+            // columns across manual and discovered accounts.
+            Button { store.removeManualFolder(row.account) } label: {
+                Image(systemName: "xmark")
+            }
+            .foregroundStyle(.secondary)
+            .help("Remove this folder from AgentBar")
+            .opacity(store.isManual(row.account) ? 1 : 0)
+            .disabled(!store.isManual(row.account))
+            .accessibilityHidden(!store.isManual(row.account))
+        }
+        .font(.system(size: 11))
+        .buttonStyle(.borderless)
     }
 
     private var stateFlagWord: String? {

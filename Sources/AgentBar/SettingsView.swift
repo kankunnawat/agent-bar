@@ -2,89 +2,119 @@ import AgentBarCore
 import ServiceManagement
 import SwiftUI
 
+/// Settings in the menu's own language: flat sections split by hairlines,
+/// the 13/11 type scale, no grouped cards. The primary account is pinned in
+/// its own row, and the alert marks are set on the same meter the menu draws.
 struct SettingsView: View {
     @Bindable var store: UsageStoreSettingsAdapter
 
     var body: some View {
-        Form {
-            Section("Accounts") {
-                if store.store.rows.isEmpty {
-                    emptyAccounts
-                }
-                ForEach(store.store.rows) { row in
-                    SettingsAccountRow(row: row, store: store)
-                }
-                Button { store.addAccountFolder() } label: {
-                    Label("Add account folder…", systemImage: "plus")
-                }
-            }
-            Section("General") {
-                Picker("Primary account", selection: store.pinnedSelection) {
-                    Text("Auto (highest usage)").tag(String?.none)
-                    ForEach(store.store.rows) { row in
-                        Text(pickerLabel(row.account)).tag(Optional(row.account.id))
-                    }
-                }
-                .help("Shown in the menu bar and pinned at the top of the dropdown.")
-                Picker("Refresh every", selection: store.refreshIntervalBinding) {
-                    Text("1 min").tag(60)
-                    Text("2 min").tag(120)
-                    Text("5 min").tag(300)
-                }
-                .pickerStyle(.segmented)
-                Toggle("Launch at login", isOn: store.launchAtLoginBinding)
-            }
-            Section("Alerts") {
-                Toggle("Notify when an account nears a limit", isOn: store.alertsEnabledBinding)
-                if store.store.config.alerts.enabled {
-                    thresholdSlider("Session (5h / Cursor mo)", value: store.thresholdBinding, range: 50...95,
-                                    current: store.store.config.alerts.sessionThresholdPercent)
-                    thresholdSlider("Weekly", value: store.weeklyThresholdBinding, range: 50...100,
-                                    current: store.store.config.alerts.weeklyThresholdPercent)
-                }
-            }
-            Section("Service status") {
-                ForEach(Provider.allCases.filter { StatusFetcher.url(for: $0) != nil }, id: \.rawValue) { provider in
-                    LabeledContent(provider.statusName) {
-                        Text(statusDescription(for: provider))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
+        VStack(alignment: .leading, spacing: 12) {
+            section("Accounts") { accounts }
+            Divider()
+            section("General") { general }
+            Divider()
+            section("Alerts") { alerts }
+            Divider()
+            section("Service status") { serviceStatus }
         }
-        .formStyle(.grouped)
-        .frame(width: 460, height: 520)
+        .font(.system(size: 13))
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .frame(width: 400)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var emptyAccounts: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("No accounts found").foregroundStyle(.secondary)
-            Text("AgentBar looks for Claude, Codex, Cursor, and Antigravity sign-ins.")
-                .font(.caption).foregroundStyle(.tertiary)
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
+            content()
+        }
+    }
+
+    @ViewBuilder private var accounts: some View {
+        if store.store.rows.isEmpty {
+            Text("No accounts found. AgentBar looks for Claude, Codex, Cursor, and Antigravity sign-ins.")
+                .font(.system(size: 11)).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private func pickerLabel(_ account: Account) -> String {
-        "\(account.label) (\(account.provider.displayName))"
-    }
-
-    private func statusDescription(for provider: Provider) -> String {
-        guard let status = store.store.statuses[provider], status.indicator != .unknown else {
-            return "Status unavailable"
+        ForEach(store.store.rows) { row in
+            SettingsAccountRow(row: row, store: store)
         }
+        HStack {
+            Button { store.addAccountFolder() } label: {
+                Label("Add account folder…", systemImage: "plus")
+            }
+            .buttonStyle(.borderless)
+            Spacer()
+            if store.store.config.pinnedAccountID == nil {
+                Text("no pin: the icon shows the highest usage")
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 11))
+    }
+
+    @ViewBuilder private var general: some View {
+        HStack {
+            Text("Refresh every")
+            Spacer()
+            Picker("Refresh every", selection: store.refreshIntervalBinding) {
+                Text("1 min").tag(60)
+                Text("2 min").tag(120)
+                Text("5 min").tag(300)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .fixedSize()
+        }
+        switchRow("Launch at login", isOn: store.launchAtLoginBinding)
+    }
+
+    @ViewBuilder private var alerts: some View {
+        switchRow("Notify when an account nears a limit", isOn: store.alertsEnabledBinding)
+        if store.store.config.alerts.enabled {
+            ThresholdSlider(title: "Session (5h / Cursor mo)", value: store.thresholdBinding, range: 50...95)
+            ThresholdSlider(title: "Weekly", value: store.weeklyThresholdBinding, range: 50...100)
+        }
+    }
+
+    private var serviceStatus: some View {
+        VStack(spacing: 5) {
+            ForEach(Provider.allCases.filter { StatusFetcher.url(for: $0) != nil }, id: \.rawValue) { provider in
+                let status = store.store.statuses[provider]
+                HStack(alignment: .firstTextBaseline) {
+                    Text(provider.statusName).foregroundStyle(.secondary)
+                    Spacer(minLength: 12)
+                    Text(statusDescription(status))
+                        .fontWeight(status?.indicator.incidentDescription == nil ? .regular : .semibold)
+                        .foregroundStyle(statusStyle(status))
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .font(.system(size: 11))
+    }
+
+    private func switchRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+    }
+
+    private func statusDescription(_ status: ProviderStatus?) -> String {
+        guard let status, status.indicator != .unknown else { return "Status unavailable" }
         return status.description
     }
 
-    private func thresholdSlider(_ title: String, value: Binding<Double>,
-                                 range: ClosedRange<Double>, current: Double) -> some View {
-        HStack(spacing: 12) {
-            Slider(value: value, in: range, step: 5) { Text(title) }
-            Text("\(Int(current))%")
-                .monospacedDigit().foregroundStyle(.secondary)
-                .frame(width: 40, alignment: .trailing)
-        }
+    /// Words carry the state; hue only joins them for a live incident.
+    private func statusStyle(_ status: ProviderStatus?) -> AnyShapeStyle {
+        guard let status, status.indicator.incidentDescription != nil else { return AnyShapeStyle(.tertiary) }
+        return AnyShapeStyle(status.indicator == .critical ? Color.red : Color.orange)
     }
 }
 
@@ -105,12 +135,11 @@ final class UsageStoreSettingsAdapter {
         }
     }
 
-    /// The single app-level "which account does the menu bar show" choice;
-    /// nil means the worst binding window across accounts.
-    var pinnedSelection: Binding<String?> {
-        Binding(
-            get: { self.store.config.pinnedAccountID },
-            set: { id in self.store.setPinned(id: id) })
+    /// Pins the account as primary (shown in the menu bar and first in the
+    /// dropdown); pinning the current primary clears it, so the icon falls
+    /// back to the worst binding window across accounts.
+    func togglePinned(_ account: Account) {
+        store.setPinned(id: store.config.pinnedAccountID == account.id ? nil : account.id)
     }
 
     func toggleHidden(_ account: Account) {

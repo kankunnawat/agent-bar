@@ -48,19 +48,31 @@ struct AccountRowView: View {
 
     /// One line per account: name, caption (risk projection, else today's
     /// cost and the binding reset), session meter over a thin weekly track,
-    /// and the binding percent. The session meter carries worst-of-both hue;
-    /// the weekly track and the number wear only their own severity. Depth
+    /// and the binding percent. A row too wide for the menu sheds the
+    /// cost, then the whole caption, rather than clipping; the hover card
+    /// still carries both. Depth
     /// (scoped pools, plan, cost history) stays in the hover card.
     private func okRow(_ snap: UsageSnapshot) -> some View {
-        let meter = RowPresentation.meterWindow(for: snap)
-        let meterKind = meter?.kind ?? .session
-        let meterPercent = meter?.window.usedPercent ?? 0
-        let weeklyPercent = snap.worstWeekly?.usedPercent ?? 0
-        let reading = RowPresentation.bindingReading(for: snap)
-        let pace = PaceProjection.elapsedFraction(
-            resetsAt: meter?.window.resetsAt, startsAt: meter?.window.startsAt, now: now, kind: meterKind)
         let caption = PrimaryPresentation.compactCaption(for: snap, cost: cost, alerts: alerts, now: now)
-        return HStack(spacing: 10) {
+        let resetOnly = RowPresentation.bindingResetCaption(
+            for: snap, reading: RowPresentation.bindingReading(for: snap), now: now)
+        return ViewThatFits(in: .horizontal) {
+            readingLine(snap, caption: caption)
+            if caption?.isHot == false, let resetOnly {
+                readingLine(snap, caption: .init(text: resetOnly, isHot: false))
+            }
+            readingLine(snap, caption: nil)
+        }
+        .popover(isPresented: $hovering, arrowEdge: .trailing) {
+            AccountHoverCard(
+                label: row.account.label, snap: snap, cost: cost, isPrimary: isPrimary,
+                alerts: alerts, history: history, now: now)
+        }
+    }
+
+    private func readingLine(_ snap: UsageSnapshot, caption: PrimaryPresentation.CompactCaption?) -> some View {
+        let reading = RowPresentation.bindingReading(for: snap)
+        return HStack(spacing: 8) {
             name
             if isRecommendedAlternative {
                 StateFlag(word: "NEXT")
@@ -77,15 +89,7 @@ struct AccountRowView: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            VStack(spacing: 2) {
-                UsageMeter(
-                    percent: meterPercent, severity: max(meterPercent, weeklyPercent), paceFraction: pace,
-                    thresholdFraction: alerts.threshold(for: meterKind) / 100)
-                if meterKind == .session, snap.worstWeekly != nil {
-                    WeeklyTrack(percent: weeklyPercent)
-                }
-            }
-            .frame(width: 64)
+            meterBank(snap)
             Text("\(Int(reading.percent))%")
                 .font(.system(size: 13))
                 .monospacedDigit()
@@ -93,11 +97,27 @@ struct AccountRowView: View {
                 .foregroundStyle(MeterStyle.readingColor(reading.percent))
                 .frame(width: 38, alignment: .trailing)
         }
-        .popover(isPresented: $hovering, arrowEdge: .trailing) {
-            AccountHoverCard(
-                label: row.account.label, snap: snap, cost: cost, isPrimary: isPrimary,
-                alerts: alerts, history: history, now: now)
+    }
+
+    /// The main meter draws the session window, or the weekly one when the
+    /// account has no session window, and carries worst-of-both hue; the thin
+    /// weekly track under a session meter wears only its own severity.
+    private func meterBank(_ snap: UsageSnapshot) -> some View {
+        let meter = RowPresentation.meterWindow(for: snap)
+        let meterKind = meter?.kind ?? .session
+        let meterPercent = meter?.window.usedPercent ?? 0
+        let weeklyPercent = snap.worstWeekly?.usedPercent ?? 0
+        let pace = PaceProjection.elapsedFraction(
+            resetsAt: meter?.window.resetsAt, startsAt: meter?.window.startsAt, now: now, kind: meterKind)
+        return VStack(spacing: 2) {
+            UsageMeter(
+                percent: meterPercent, severity: max(meterPercent, weeklyPercent), paceFraction: pace,
+                thresholdFraction: alerts.threshold(for: meterKind) / 100)
+            if meterKind == .session, snap.worstWeekly != nil {
+                WeeklyTrack(percent: weeklyPercent)
+            }
         }
+        .frame(width: 64)
     }
 
     private var loadingRow: some View {
@@ -108,24 +128,30 @@ struct AccountRowView: View {
         }
     }
 
-    /// stale/error: the message rides the name line as a caption beside the
-    /// instrument flag when it fits, else drops to its own line so it is
-    /// never cut. The whole row is tappable to retry; the retry glyph
-    /// brightens on hover so the affordance is discoverable.
+    /// stale/error: the flag follows the name, like the WK and NEXT flags on
+    /// a healthy row, and the retry glyph sits in the percent column so the
+    /// row keeps the list's edges. The message rides the same line when it
+    /// fits, else drops to its own line so it is never cut. The whole row is
+    /// tappable to retry; the glyph brightens on hover.
     private func messageRow(_ message: String, flag: String) -> some View {
         let caption = Text(message).font(.system(size: 11)).foregroundStyle(.tertiary)
+        let retry = Image(systemName: "arrow.clockwise")
+            .font(.caption2)
+            .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 name
+                StateFlag(word: flag)
                 Spacer(minLength: 6)
                 caption.lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                retryFlag(flag)
+                retry
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     name
+                    StateFlag(word: flag)
                     Spacer(minLength: 6)
-                    retryFlag(flag)
+                    retry
                 }
                 caption.fixedSize(horizontal: false, vertical: true)
             }
@@ -133,15 +159,6 @@ struct AccountRowView: View {
         .contentShape(Rectangle())
         .onTapGesture { onRetry() }
         .help("Click to retry")
-    }
-
-    private func retryFlag(_ flag: String) -> some View {
-        HStack(spacing: 6) {
-            StateFlag(word: flag)
-            Image(systemName: "arrow.clockwise")
-                .font(.caption2)
-                .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-        }
     }
 
     private var name: some View {

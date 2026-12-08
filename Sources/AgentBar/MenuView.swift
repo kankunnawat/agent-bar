@@ -39,7 +39,7 @@ struct MenuView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .frame(width: 360)
+        .frame(width: 380)
     }
 
     private func recommendedIDs(now: Date) -> [Provider: String] {
