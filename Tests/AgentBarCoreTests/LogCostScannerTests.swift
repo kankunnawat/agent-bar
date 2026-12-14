@@ -130,7 +130,9 @@ import Testing
         let after = Footprint.read()
 
         #expect(abs(result.cost.today - 10) < 0.0001) // first and last line both priced
-        let allowedPeak = max(before.lifetimePeak, before.current + UInt64(fileBytes / 2))
+        // Other suites run in parallel in this process, so allow a full file's
+        // worth: a whole-file read rises well past it, a chunked read far below.
+        let allowedPeak = max(before.lifetimePeak, before.current + UInt64(fileBytes))
         #expect(after.lifetimePeak <= allowedPeak,
                 "scan raised peak footprint \((after.lifetimePeak - before.current) >> 20) MB for a \(fileBytes >> 20) MB log")
     }
