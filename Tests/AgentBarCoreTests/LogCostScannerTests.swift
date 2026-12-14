@@ -106,6 +106,34 @@ import Testing
         #expect(abs(warm.cost.thirtyDay - 5) < 0.0001) // still within 30 days
     }
 
+    /// Scanning a log must not hold the whole file in memory: an active
+    /// session log of 100 MB or more is re-parsed every 10 minutes, and the
+    /// pages a whole-file read touches stay in the app's footprint (issue #1).
+    @Test func scanDoesNotHoldWholeLogInMemory() throws {
+        let dir = try CostFixtures.makeDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = file(dir, "session.jsonl")
+        let fillerLines = 32
+        let filler = #"{"type":"user","message":{"content":""#
+            + String(repeating: "x", count: 1 << 20) + "\"}}\n"
+        try CostFixtures.write(lines: [line(at: now), ""], to: target)
+        let handle = try FileHandle(forWritingTo: target)
+        try handle.seekToEnd()
+        for _ in 0..<fillerLines { try handle.write(contentsOf: Data(filler.utf8)) }
+        try handle.close()
+        let fileBytes = try #require(
+            try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int)
+
+        let before = Footprint.read()
+        let result = ClaudeLogCostReader.cost(configDir: dir, now: now, cache: [:])
+        let after = Footprint.read()
+
+        #expect(abs(result.cost.today - 5) < 0.0001)
+        let allowedPeak = max(before.lifetimePeak, before.current + UInt64(fileBytes / 2))
+        #expect(after.lifetimePeak <= allowedPeak,
+                "scan raised peak footprint \((after.lifetimePeak - before.current) >> 20) MB for a \(fileBytes >> 20) MB log")
+    }
+
     @Test func bucketsCostPerLocalDay() throws {
         let calendar = Calendar.current
         let now = Date()
