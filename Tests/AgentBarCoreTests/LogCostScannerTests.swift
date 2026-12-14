@@ -106,6 +106,62 @@ import Testing
         #expect(abs(warm.cost.thirtyDay - 5) < 0.0001) // still within 30 days
     }
 
+    /// Scanning a log must not hold the whole file in memory: an active
+    /// session log of 100 MB or more is re-parsed every 10 minutes, and the
+    /// pages a whole-file read touches stay in the app's footprint (issue #1).
+    @Test func scanDoesNotHoldWholeLogInMemory() throws {
+        let dir = try CostFixtures.makeDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = file(dir, "session.jsonl")
+        let fillerLines = 32
+        let filler = #"{"type":"user","message":{"content":""#
+            + String(repeating: "x", count: 1 << 20) + "\"}}\n"
+        try CostFixtures.write(lines: [line(at: now), ""], to: target)
+        let handle = try FileHandle(forWritingTo: target)
+        try handle.seekToEnd()
+        for _ in 0..<fillerLines { try handle.write(contentsOf: Data(filler.utf8)) }
+        try handle.write(contentsOf: Data(line(at: now).utf8)) // after lines that straddle read chunks
+        try handle.close()
+        let fileBytes = try #require(
+            try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int)
+
+        let before = Footprint.read()
+        let result = ClaudeLogCostReader.cost(configDir: dir, now: now, cache: [:])
+        let after = Footprint.read()
+
+        #expect(abs(result.cost.today - 10) < 0.0001) // first and last line both priced
+        // Other suites run in parallel in this process, so allow a full file's
+        // worth: a whole-file read rises well past it, a chunked read far below.
+        let allowedPeak = max(before.lifetimePeak, before.current + UInt64(fileBytes))
+        #expect(after.lifetimePeak <= allowedPeak,
+                "scan raised peak footprint \((after.lifetimePeak - before.current) >> 20) MB for a \(fileBytes >> 20) MB log")
+    }
+
+    /// Windows line endings must not hide a log's cost: each CRLF line is priced.
+    @Test func crlfLogIsPriced() throws {
+        let dir = try CostFixtures.makeDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try CostFixtures.write(lines: [line(at: now) + "\r\n" + line(at: now) + "\r\n"],
+                               to: file(dir, "session.jsonl"))
+        let result = ClaudeLogCostReader.cost(configDir: dir, now: now, cache: [:])
+        #expect(abs(result.cost.today - 10) < 0.0001) // both lines
+    }
+
+    /// A corrupt line (invalid UTF-8 here) drops only that line: the priced
+    /// lines around it still count.
+    @Test func corruptLineKeepsTheRestOfTheLog() throws {
+        let dir = try CostFixtures.makeDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = file(dir, "session.jsonl")
+        try CostFixtures.write(lines: [], to: target) // creates the parent dirs
+        var bytes = Data((line(at: now) + "\n").utf8)
+        bytes.append(contentsOf: [0xFF, 0xFE, 0x0A])
+        bytes.append(Data(line(at: now).utf8))
+        try bytes.write(to: target)
+        let result = ClaudeLogCostReader.cost(configDir: dir, now: now, cache: [:])
+        #expect(abs(result.cost.today - 10) < 0.0001) // both priced lines
+    }
+
     @Test func bucketsCostPerLocalDay() throws {
         let calendar = Calendar.current
         let now = Date()
