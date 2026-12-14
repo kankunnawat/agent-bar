@@ -120,6 +120,7 @@ import Testing
         let handle = try FileHandle(forWritingTo: target)
         try handle.seekToEnd()
         for _ in 0..<fillerLines { try handle.write(contentsOf: Data(filler.utf8)) }
+        try handle.write(contentsOf: Data(line(at: now).utf8)) // after lines that straddle read chunks
         try handle.close()
         let fileBytes = try #require(
             try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int)
@@ -128,7 +129,7 @@ import Testing
         let result = ClaudeLogCostReader.cost(configDir: dir, now: now, cache: [:])
         let after = Footprint.read()
 
-        #expect(abs(result.cost.today - 5) < 0.0001)
+        #expect(abs(result.cost.today - 10) < 0.0001) // first and last line both priced
         let allowedPeak = max(before.lifetimePeak, before.current + UInt64(fileBytes / 2))
         #expect(after.lifetimePeak <= allowedPeak,
                 "scan raised peak footprint \((after.lifetimePeak - before.current) >> 20) MB for a \(fileBytes >> 20) MB log")

@@ -44,18 +44,44 @@ enum LogCostScanner {
         return (bucket(updated, now: now, cutoff: cutoff), updated)
     }
 
+    /// Reads the file in chunks so memory stays bounded by the longest line,
+    /// not the file size: a whole-file read of a 100 MB session log leaves
+    /// hundreds of MB in the app's footprint after every scan.
     private static func parseRecords(
         url: URL,
         priceLine: ([String: Any]) -> (key: String?, date: Date, usd: Double)? // swiftlint:disable:this large_tuple
     ) -> [PricedRecord]? {
-        guard let contents = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
         var records: [PricedRecord] = []
-        for lineText in contents.split(separator: "\n") {
-            guard let data = lineText.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let priced = priceLine(object) else { continue }
+        var pending = Data()
+        func parse(_ line: Data) {
+            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let priced = priceLine(object) else { return }
             records.append(PricedRecord(key: priced.key, date: priced.date, usd: priced.usd))
         }
+        // The chunks FileHandle returns and the objects JSONSerialization
+        // builds are autoreleased: drain them per chunk, or a whole file's
+        // worth piles up before the scan returns. False at end of file.
+        func readChunk() throws -> Bool {
+            try autoreleasepool {
+                guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { return false }
+                pending.append(chunk)
+                var lineStart = pending.startIndex
+                while let newline = pending[lineStart...].firstIndex(of: UInt8(ascii: "\n")) {
+                    parse(pending[lineStart..<newline])
+                    lineStart = newline + 1
+                }
+                pending.removeSubrange(..<lineStart)
+                return true
+            }
+        }
+        do {
+            while try readChunk() {}
+        } catch {
+            return nil
+        }
+        parse(pending)
         return records
     }
 
