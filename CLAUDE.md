@@ -25,10 +25,11 @@ Claude Code, Codex, Cursor, and Antigravity usage across multiple accounts.
   `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` with `SQLITE_OPEN_READONLY`;
   never refresh or write it. Grok Bot signs in with the same Cursor account, so one row covers both,
   but its weekly limit is a separate pool (see Gotchas).
-- Antigravity tokens are **read-only** too: `AntigravityCredentials` reads the token file T3 Code's
+- Antigravity tokens are **read-only** too: `AntigravityCredentials` reads the token files T3 Code's
   Antigravity provider writes at `~/.t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token`
+  and `~/.t3/userdata/providers/antigravity/*/usage-home/.gemini/antigravity-cli/antigravity-oauth-token`
   (latest `expiry` wins) and decodes only `access_token` and `expiry`, never `refresh_token`.
-  Never refresh or write that file: T3's `antigravity acp` process rewrites it on its hourly refresh.
+  Never refresh or write those files: T3's `antigravity acp` process and `usage-home` poller rewrite them.
   The `agy` CLI's own token in the login Keychain (service `gemini`) is deliberately not read, so no
   consent prompt can appear; an expired T3 token shows "start antigravity in T3".
 - Keychain service name for a Claude config dir: `"Claude Code-credentials-"` + first 8 hex chars

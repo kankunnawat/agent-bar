@@ -17,8 +17,8 @@ import Testing
             transport: transport, home: home)
     }
 
-    private func writeToken(expiry: String) throws {
-        let file = providerDir.appendingPathComponent("a1b2/\(AntigravityCredentials.tokenSubpath)")
+    private func writeToken(expiry: String, subpath: String = AntigravityCredentials.tokenSubpath) throws {
+        let file = providerDir.appendingPathComponent("a1b2/\(subpath)")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let json = #"{"token":{"access_token":"fake-access","refresh_token":"fake-refresh","expiry":"\#(expiry)"}}"#
         try Data(json.utf8).write(to: file)
@@ -57,6 +57,25 @@ import Testing
             return HTTPResponse(status: 200, data: Data((isQuota ? quota : "{}").utf8))
         }]))
         #expect(store.rows.first?.state == .loading)
+        guard case .ok(let snap) = try await refreshedState(store) else {
+            Issue.record("expected an ok row")
+            return
+        }
+        #expect(snap.worstSession?.label == "Gemini")
+        #expect(snap.worstSession?.usedPercent == 25)
+    }
+
+    @Test func liveUsageHomeTokenFetchesWhenACPTokenIsExpired() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try writeToken(expiry: "2020-01-01T00:00:00Z")
+        try writeToken(
+            expiry: "2099-01-01T00:00:00.000001+07:00",
+            subpath: AntigravityCredentials.usageHomeTokenSubpath)
+        let quota = #"{"buckets":[{"modelId":"gemini-3-pro","remainingFraction":0.75,"resetTime":"2099-01-01T00:00:00Z"}]}"#
+        let store = try makeStore(transport: MockTransport([{ request in
+            let isQuota = request.url?.absoluteString.hasSuffix(":retrieveUserQuota") == true
+            return HTTPResponse(status: 200, data: Data((isQuota ? quota : "{}").utf8))
+        }]))
         guard case .ok(let snap) = try await refreshedState(store) else {
             Issue.record("expected an ok row")
             return

@@ -1,11 +1,13 @@
 import Foundation
 
-/// Google login that T3 Code's Antigravity provider keeps in a plain JSON
-/// file. Read-only by design: T3's `antigravity acp` process refreshes and
-/// rewrites it, so AgentBar never writes it and never decodes the refresh
-/// token.
+/// Google login that T3 Code's Antigravity provider keeps in plain JSON files.
+/// Read-only by design: T3's `antigravity acp` process and its `usage-home`
+/// usage poller refresh and rewrite these files, so AgentBar never writes them
+/// and never decodes the refresh token.
 public struct AntigravityCredentials: Sendable, Equatable {
     static let tokenSubpath = "antigravity-acp/antigravity-oauth-token"
+    static let usageHomeTokenSubpath = "usage-home/.gemini/antigravity-cli/antigravity-oauth-token"
+    static let tokenSubpaths = [tokenSubpath, usageHomeTokenSubpath]
 
     public var accessToken: String
     public var expiresAt: Date?
@@ -14,8 +16,9 @@ public struct AntigravityCredentials: Sendable, Equatable {
         expiresAt.map { $0 <= now } ?? false
     }
 
-    /// The freshest login under `<providerRoot>/*/antigravity-acp/`: the
-    /// latest expiry wins, and a file without a parseable expiry ranks last.
+    /// The freshest login across T3's Antigravity token files under
+    /// `<providerRoot>/*/`: the latest expiry wins, and a file without a
+    /// parseable expiry ranks last.
     public static func load(providerRoot: URL) throws -> AntigravityCredentials {
         let files = tokenFiles(in: providerRoot)
         guard !files.isEmpty else { throw FetchError.signedOut }
@@ -39,7 +42,10 @@ public struct AntigravityCredentials: Sendable, Equatable {
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(atPath: providerRoot.path) else { return [] }
         return entries.sorted()
-            .map { providerRoot.appendingPathComponent($0).appendingPathComponent(tokenSubpath) }
+            .flatMap { entry in
+                let base = providerRoot.appendingPathComponent(entry)
+                return tokenSubpaths.map { base.appendingPathComponent($0) }
+            }
             .filter { fm.fileExists(atPath: $0.path) }
     }
 

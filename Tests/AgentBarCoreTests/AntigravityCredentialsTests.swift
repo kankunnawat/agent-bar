@@ -12,8 +12,10 @@ private func tokenJSON(access: String, expiry: String?) -> String {
 @Suite struct AntigravityCredentialsTests {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("agentbar-agy-\(UUID().uuidString)")
 
-    private func writeToken(_ contents: String, in subdir: String) throws {
-        let file = root.appendingPathComponent(subdir).appendingPathComponent(AntigravityCredentials.tokenSubpath)
+    private func writeToken(
+        _ contents: String, in subdir: String, subpath: String = AntigravityCredentials.tokenSubpath
+    ) throws {
+        let file = root.appendingPathComponent(subdir).appendingPathComponent(subpath)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(contents.utf8).write(to: file)
     }
@@ -45,6 +47,25 @@ private func tokenJSON(access: String, expiry: String?) -> String {
         try writeToken(tokenJSON(access: "older", expiry: "2026-11-30T13:40:01.25+07:00"), in: "c-older")
         try writeToken(tokenJSON(access: "bad-expiry", expiry: "tomorrow"), in: "d-bad")
         #expect(try AntigravityCredentials.load(providerRoot: root).accessToken == "fresh")
+    }
+
+    @Test func fresherUsageHomeTokenOutranksStaleACPToken() throws {
+        defer { cleanUp() }
+        try writeToken(tokenJSON(access: "stale-acp", expiry: "2026-12-15T13:46:16.734721+07:00"), in: "a1b2")
+        try writeToken(
+            tokenJSON(access: "fresh-usage", expiry: "2026-12-15T21:27:19.384909+07:00"),
+            in: "a1b2", subpath: AntigravityCredentials.usageHomeTokenSubpath)
+        let creds = try AntigravityCredentials.load(providerRoot: root)
+        #expect(creds.accessToken == "fresh-usage")
+    }
+
+    @Test func usageHomeTokenAloneCountsAsSignedIn() throws {
+        defer { cleanUp() }
+        try writeToken(
+            tokenJSON(access: "usage-only", expiry: "2026-12-15T21:27:19.384909+07:00"),
+            in: "a1b2", subpath: AntigravityCredentials.usageHomeTokenSubpath)
+        #expect(!AntigravityCredentials.isSignedOut(providerRoot: root))
+        #expect(try AntigravityCredentials.load(providerRoot: root).accessToken == "usage-only")
     }
 
     @Test func undatedTokenStillLoadsAndNeverExpires() throws {
