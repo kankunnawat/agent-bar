@@ -44,7 +44,7 @@ AgentBar discovers accounts on its own:
 - Claude Code: every `~/.claude*` config directory
 - Codex: every `~/.codex*` home directory
 - Cursor: the signed-in Cursor app (Grok Bot uses the same account and shows as the weekly meter)
-- Antigravity: the Google account that T3 Code's Antigravity provider signs in with
+- Antigravity: each T3 Code Antigravity profile under `~/.t3/userdata/providers/antigravity/` (labelled from T3's display name)
 
 In Settings you can rename, hide, or add accounts, set the refresh interval, turn on launch at login, and turn on notifications.
 AgentBar stores its config at `~/Library/Application Support/AgentBar/config.json`.
@@ -59,9 +59,9 @@ AgentBar reads the credentials that each CLI or app already stores on your Mac:
 - Codex: `auth.json` in the Codex home.
   When the access token expires, AgentBar refreshes it the same way the Codex CLI does and writes the new token back to `auth.json`.
 - Cursor: the access token in Cursor's local `state.vscdb`, opened read-only.
-- Antigravity: the access token in the token file T3 Code writes under `~/.t3/userdata/providers/antigravity`.
-  AgentBar never refreshes or writes it, and never reads the refresh token.
-  T3 refreshes the token while an Antigravity session runs; after an hour without one, the row reads "token expired".
+- Antigravity: the token file T3 Code writes under `~/.t3/userdata/providers/antigravity`.
+  AgentBar never writes to T3's files and never reads the macOS Keychain for Antigravity.
+  When `agy` is installed, AgentBar copies the token file into an isolated temporary directory and runs `agy usage --json` so idle profiles stay fresh, falling back to direct `daily-cloudcode-pa.googleapis.com` calls when `agy` is unavailable.
 
 Each token goes only to its own provider:
 

@@ -35,13 +35,16 @@ final class UsageStore {
     private var statusFetchedAt: Date?
     private var costFetchedAt: Date?
     private let tokenCache = ClaudeTokenCache()
+    private let antigravityProbe: AntigravityCLIProbe?
 
     init(configStore: ConfigStore = ConfigStore(url: ConfigStore.defaultURL),
          transport: any HTTPTransport = URLSessionTransport(),
-         home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+         home: URL = FileManager.default.homeDirectoryForCurrentUser,
+         antigravityProbe: AntigravityCLIProbe? = nil) {
         self.configStore = configStore
         self.transport = transport
         self.home = home
+        self.antigravityProbe = antigravityProbe
         self.history = UsageHistoryStore(home: home)
         let config = configStore.load()
         self.config = config
@@ -99,9 +102,9 @@ final class UsageStore {
         defer { isRefreshing = false }
         let now = Date()
         let visible = rows.filter { !$0.account.hidden }
-        let homePath = home.path
-        let transport = self.transport
-        let cache = self.tokenCache
+        let ctx = FetchContext(
+            homePath: home.path, transport: transport, now: now,
+            cache: tokenCache, antigravityProbe: antigravityProbe)
         retryAfterByAccount = retryAfterByAccount.filter { $0.value > now }
         let suppressed = retryAfterByAccount
 
@@ -113,8 +116,7 @@ final class UsageStore {
                 }
                 let account = row.account
                 group.addTask {
-                    await Self.fetchState(
-                        for: account, homePath: homePath, transport: transport, now: now, cache: cache)
+                    await Self.fetchState(for: account, context: ctx)
                 }
             }
             var collected: [String: (AccountState, Date?)] = [:]
@@ -187,12 +189,19 @@ final class UsageStore {
         }
     }
 
+    private struct FetchContext: Sendable {
+        let homePath: String
+        let transport: any HTTPTransport
+        let now: Date
+        let cache: ClaudeTokenCache
+        let antigravityProbe: AntigravityCLIProbe?
+    }
+
     /// Returns (account id, new state, retry-after date when rate limited).
     private nonisolated static func fetchState(
-        for account: Account, homePath: String, transport: any HTTPTransport, now: Date, cache: ClaudeTokenCache
+        for account: Account, context: FetchContext
     ) async -> (String, AccountState, Date?) { // swiftlint:disable:this large_tuple
-        let state = await fetchStateOnly(
-            for: account, homePath: homePath, transport: transport, now: now, cache: cache)
+        let state = await fetchStateOnly(for: account, context: context)
         return (account.id, state.0, state.1)
     }
 
@@ -274,31 +283,25 @@ final class UsageStore {
         return .ok(try await CursorUsageFetcher.fetch(credentials: creds, transport: transport, now: now))
     }
 
-    /// Read-only too: T3's Antigravity process refreshes its own token.
-    private nonisolated static func antigravityState(
-        account: Account, transport: any HTTPTransport, now: Date
-    ) async throws -> AccountState {
-        let creds = try AntigravityCredentials.load(providerRoot: URL(fileURLWithPath: account.path))
-        if creds.isExpired(now: now) { return .stale("token expired — start antigravity in T3") }
-        return .ok(try await AntigravityUsageFetcher.fetch(credentials: creds, transport: transport, now: now))
-    }
-
     // Central error dispatch; splitting the catch chain hurts cohesion.
     // swiftlint:disable:next cyclomatic_complexity
     private nonisolated static func fetchStateOnly(
-        for account: Account, homePath: String, transport: any HTTPTransport, now: Date, cache: ClaudeTokenCache
+        for account: Account, context: FetchContext
     ) async -> (AccountState, Date?) {
         do {
             switch account.provider {
             case .claude:
                 return (try await claudeState(
-                    account: account, homePath: homePath, transport: transport, now: now, cache: cache), nil)
+                    account: account, homePath: context.homePath, transport: context.transport,
+                    now: context.now, cache: context.cache), nil)
             case .codex:
-                return (try await codexState(account: account, transport: transport, now: now), nil)
+                return (try await codexState(account: account, transport: context.transport, now: context.now), nil)
             case .cursor:
-                return (try await cursorState(account: account, transport: transport, now: now), nil)
+                return (try await cursorState(account: account, transport: context.transport, now: context.now), nil)
             case .antigravity:
-                return (try await antigravityState(account: account, transport: transport, now: now), nil)
+                return (try await AntigravityUsageCLI.fetchAccountState(
+                    profileDir: URL(fileURLWithPath: account.path),
+                    transport: context.transport, now: context.now, probe: context.antigravityProbe), nil)
             }
         } catch FetchError.unauthorized {
             switch account.provider {
@@ -310,8 +313,8 @@ final class UsageStore {
         } catch FetchError.signedOut {
             return (.signedOut, nil)
         } catch FetchError.rateLimited(let retryAfter) {
-            let when = retryAfter.map { Aggregation.countdown(to: $0, from: now) } ?? "later"
-            return (.error("rate limited — retrying \(when)"), retryAfter ?? now.addingTimeInterval(300))
+            let when = retryAfter.map { Aggregation.countdown(to: $0, from: context.now) } ?? "later"
+            return (.error("rate limited — retrying \(when)"), retryAfter ?? context.now.addingTimeInterval(300))
         } catch FetchError.keychainDenied {
             Log.keychain.error("keychain access denied for \(account.id, privacy: .public)")
             return (.error("keychain access denied — click to retry"), nil)
@@ -384,8 +387,10 @@ final class UsageStore {
             let service = ClaudeKeychain.serviceName(forConfigDir: account.path, homeDir: home.path)
             await tokenCache.invalidate(service: service)
         }
-        let (state, retryAfter) = await Self.fetchStateOnly(
-            for: account, homePath: home.path, transport: transport, now: Date(), cache: tokenCache)
+        let ctx = FetchContext(
+            homePath: home.path, transport: transport, now: Date(),
+            cache: tokenCache, antigravityProbe: antigravityProbe)
+        let (state, retryAfter) = await Self.fetchStateOnly(for: account, context: ctx)
         if let refreshedIndex = rows.firstIndex(where: { $0.id == id }) {
             rows[refreshedIndex].state = state
             retryAfterByAccount[id] = retryAfter // nil clears stale rate-limit suppression

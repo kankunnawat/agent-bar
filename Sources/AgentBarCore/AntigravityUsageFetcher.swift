@@ -21,11 +21,18 @@ public enum AntigravityUsageFetcher {
             throw FetchError.decoding("quota response has no buckets")
         }
         // The plan name is a nicety: a failure here must not hide the quota.
-        let plan: CodeAssist? = try? await call(
-            "loadCodeAssist", body: codeAssistBody, credentials: credentials, transport: transport, now: now)
+        let planLabel = await fetchPlanLabel(credentials: credentials, transport: transport, now: now)
         return UsageSnapshot(
             session: nil, weekly: nil, scopedSession: session, scopedWeekly: weekly,
-            planLabel: plan?.paidTier?.name ?? plan?.currentTier?.name, fetchedAt: now)
+            planLabel: planLabel, fetchedAt: now)
+    }
+
+    public static func fetchPlanLabel(
+        credentials: AntigravityCredentials, transport: any HTTPTransport, now: Date
+    ) async -> String? {
+        let plan: CodeAssist? = try? await call(
+            "loadCodeAssist", body: codeAssistBody, credentials: credentials, transport: transport, now: now)
+        return plan?.paidTier?.name ?? plan?.currentTier?.name
     }
 
     private static func call<T: Decodable>(
@@ -79,7 +86,7 @@ public enum AntigravityUsageFetcher {
         return tightest.map { window(remaining: $0.remainingFraction, resetTime: $0.resetTime, label: "Gemini") }
     }
 
-    private static func window(remaining: Double?, resetTime: String?, label: String?) -> RateWindow {
+    static func window(remaining: Double?, resetTime: String?, label: String?) -> RateWindow {
         // proto3 JSON omits zero values, so a missing fraction is an empty bucket.
         let remaining = remaining ?? 0
         // A full bucket reports a rolling placeholder (about now plus its
@@ -88,10 +95,10 @@ public enum AntigravityUsageFetcher {
         return RateWindow(usedPercent: (1 - remaining) * 100, resetsAt: resetsAt, label: label)
     }
 
-    /// "Claude and GPT models" → "Claude/GPT".
-    private static func groupLabel(_ displayName: String) -> String {
+    /// "Claude and GPT models" → "Claude/GPT"; "Gemini Models" → "Gemini".
+    static func groupLabel(_ displayName: String) -> String {
         var label = displayName
-        if label.hasSuffix(" models") { label.removeLast(" models".count) }
+        if label.lowercased().hasSuffix(" models") { label.removeLast(" models".count) }
         return label.replacingOccurrences(of: " and ", with: "/")
     }
 }

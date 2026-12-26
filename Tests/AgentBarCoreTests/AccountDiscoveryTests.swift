@@ -66,21 +66,72 @@ import Testing
         #expect(cursor == [DiscoveredAccount(provider: .cursor, path: cursorDir.path)])
     }
 
-    @Test func discoversAntigravityWhenT3ProviderDirExists() throws {
+    @Test func discoversAntigravityProfileSubdirsWithLabels() throws {
         let home = try makeFakeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let providerDir = home.appendingPathComponent(".t3/userdata/providers/antigravity")
+        let providerRoot = home.appendingPathComponent(".t3/userdata/providers/antigravity")
+        let profileA = providerRoot.appendingPathComponent("a1b2c3")
         try FileManager.default.createDirectory(
-            at: providerDir.appendingPathComponent("a1b2c3/antigravity-acp"), withIntermediateDirectories: true)
+            at: profileA.appendingPathComponent("antigravity-acp"), withIntermediateDirectories: true)
+        // Stray hidden file and regular file inside providers/antigravity must be ignored.
+        try Data().write(to: providerRoot.appendingPathComponent(".DS_Store"))
+        try Data().write(to: providerRoot.appendingPathComponent("not-a-dir"))
 
-        let found = AccountDiscovery.discover(home: home).filter { $0.provider == .antigravity }
-        #expect(found == [DiscoveredAccount(provider: .antigravity, path: providerDir.path)])
+        let single = AccountDiscovery.discover(home: home).filter { $0.provider == .antigravity }
+        #expect(single == [DiscoveredAccount(provider: .antigravity, path: profileA.path, suggestedLabel: nil)])
+        #expect(single.first?.defaultLabel == "Antigravity")
     }
 
-    @Test func noAntigravityWithoutT3ProviderDir() throws {
+    @Test func discoversMultipleAntigravityAccountsUsingT3DisplayNames() throws {
         let home = try makeFakeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        // T3 installed with other providers only, and a stray file where the dir would be.
+        // SHA-256("antigravity") and SHA-256("antigravity_antigravity_2")
+        let hash1 = "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32"
+        let hash2 = "a788ba1aa16a78b676d95b9655e3abb812f95f29db4cb606e395be1b79e8a152"
+        let root = home.appendingPathComponent(".t3/userdata/providers/antigravity")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(hash1), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(hash2), withIntermediateDirectories: true)
+
+        let settings = """
+        {
+          "providerInstances": {
+            "antigravity": { "driver": "antigravity", "displayName": "AGY-1" },
+            "antigravity_antigravity_2": { "driver": "antigravity", "displayName": "AGY-2" },
+            "codex": { "driver": "codex", "displayName": "Codex" }
+          }
+        }
+        """
+        try Data(settings.utf8).write(to: home.appendingPathComponent(".t3/userdata/settings.json"))
+
+        let found = AccountDiscovery.discover(home: home).filter { $0.provider == .antigravity }
+        #expect(found.count == 2)
+        let byPath = Dictionary(uniqueKeysWithValues: found.map { ($0.path, $0.defaultLabel) })
+        #expect(byPath[root.appendingPathComponent(hash1).path] == "AGY-1")
+        #expect(byPath[root.appendingPathComponent(hash2).path] == "AGY-2")
+    }
+
+    @Test func multipleUnnamedAntigravityAccountsFallBackToEmailThenHash() throws {
+        let home = try makeFakeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = home.appendingPathComponent(".t3/userdata/providers/antigravity")
+        let withEmail = root.appendingPathComponent("111111abcdef")
+        let withoutEmail = root.appendingPathComponent("222222abcdef")
+        try FileManager.default.createDirectory(
+            at: withEmail.appendingPathComponent("antigravity-acp"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: withoutEmail, withIntermediateDirectories: true)
+        let token = #"{"token":{"access_token":"t"},"id_token_email":"second@example.com"}"#
+        try Data(token.utf8).write(to: withEmail.appendingPathComponent(AntigravityCredentials.tokenSubpath))
+
+        let found = AccountDiscovery.discover(home: home).filter { $0.provider == .antigravity }
+        let byPath = Dictionary(uniqueKeysWithValues: found.map { ($0.path, $0.defaultLabel) })
+        #expect(byPath[withEmail.path] == "second@example.com")
+        #expect(byPath[withoutEmail.path] == "Antigravity (222222)")
+    }
+
+    @Test func noAntigravityWithoutT3ProfileSubdir() throws {
+        let home = try makeFakeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        // T3 installed with other providers only, a stray file, and an empty antigravity root.
         let providers = home.appendingPathComponent(".t3/userdata/providers")
         try FileManager.default.createDirectory(
             at: providers.appendingPathComponent("codex"), withIntermediateDirectories: true)
@@ -88,16 +139,22 @@ import Testing
 
         try Data().write(to: providers.appendingPathComponent("antigravity"))
         #expect(!AccountDiscovery.discover(home: home).contains { $0.provider == .antigravity })
+
+        try FileManager.default.removeItem(at: providers.appendingPathComponent("antigravity"))
+        try FileManager.default.createDirectory(
+            at: providers.appendingPathComponent("antigravity"), withIntermediateDirectories: true)
+        #expect(!AccountDiscovery.discover(home: home).contains { $0.provider == .antigravity })
     }
 
     @Test func defaultLabels() {
-        func label(_ provider: Provider, _ path: String) -> String {
-            DiscoveredAccount(provider: provider, path: path).defaultLabel
+        func label(_ provider: Provider, _ path: String, suggested: String? = nil) -> String {
+            DiscoveredAccount(provider: provider, path: path, suggestedLabel: suggested).defaultLabel
         }
         #expect(label(.claude, "/Users/x/.claude") == "default")
         #expect(label(.claude, "/Users/x/.claude-work") == "work")
         #expect(label(.codex, "/Users/x/.codex-personal") == "personal")
         #expect(label(.cursor, "/Users/x/Library/Application Support/Cursor") == "Cursor")
-        #expect(label(.antigravity, "/Users/x/.t3/userdata/providers/antigravity") == "Antigravity")
+        #expect(label(.antigravity, "/Users/x/.t3/userdata/providers/antigravity/a1b2") == "Antigravity")
+        #expect(label(.antigravity, "/Users/x/.t3/userdata/providers/antigravity/a1b2", suggested: "AGY-1") == "AGY-1")
     }
 }
