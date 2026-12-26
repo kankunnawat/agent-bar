@@ -7,7 +7,7 @@ struct AgentBarApp: App {
     @State private var settingsAdapter: UsageStoreSettingsAdapter
 
     init() {
-        let store = UsageStore()
+        let store = UsageStore(antigravityProbe: AntigravityUsageCLI.liveProbe())
         store.onAlerts = { events in Notifier.deliver(events) }
         if store.config.alerts.enabled { Notifier.requestAuthorization() }
         _store = State(initialValue: store)

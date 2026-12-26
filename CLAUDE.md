@@ -25,13 +25,20 @@ Claude Code, Codex, Cursor, and Antigravity usage across multiple accounts.
   `~/Library/Application Support/Cursor/User/globalStorage/state.vscdb` with `SQLITE_OPEN_READONLY`;
   never refresh or write it. Grok Bot signs in with the same Cursor account, so one row covers both,
   but its weekly limit is a separate pool (see Gotchas).
-- Antigravity tokens are **read-only** too: `AntigravityCredentials` reads the token files T3 Code's
-  Antigravity provider writes at `~/.t3/userdata/providers/antigravity/*/antigravity-acp/antigravity-oauth-token`
-  and `~/.t3/userdata/providers/antigravity/*/usage-home/.gemini/antigravity-cli/antigravity-oauth-token`
-  (latest `expiry` wins) and decodes only `access_token` and `expiry`, never `refresh_token`.
-  Never refresh or write those files: T3's `antigravity acp` process and `usage-home` poller rewrite them.
-  The `agy` CLI's own token in the login Keychain (service `gemini`) is deliberately not read, so no
-  consent prompt can appear; an expired T3 token shows "start antigravity in T3".
+- Antigravity tokens are **read-only** too: `AccountDiscovery` emits one row per T3 Code
+  Antigravity profile directory under `~/.t3/userdata/providers/antigravity/<hash>/` (default-labelled
+  from `~/.t3/userdata/settings.json` `providerInstances.*.displayName` via `SHA-256(instanceId)`,
+  falling back to `id_token_email` or "Antigravity"). For each profile dir, `AntigravityCredentials`
+  reads `antigravity-acp/antigravity-oauth-token`, `usage-home/.gemini/antigravity-cli/antigravity-oauth-token`,
+  direct `antigravity-oauth-token`, and their `-unified` variants (latest `expiry` wins) and decodes only
+  `access_token`, `expiry`, and `id_token_email`, never `refresh_token`. Never write to those files.
+  Because T3's usage probe now runs `agy usage --json` in a throwaway directory (deleting `usage-home`'s
+  token file), idle profiles hold an expired `antigravity-acp` token. `AntigravityUsageCLI` mirrors T3:
+  it copies the token file into a `0700` temp HOME with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`,
+  `AGY_ACP_FORCE_FILE_TOKEN_STORAGE=1`, and `SSH_CONNECTION` set (no Keychain prompt, no write-back),
+  runs `agy usage --json` (returning both Gemini 5h/weekly and Claude/GPT 5h/weekly pools), and uses the
+  temp-refreshed access token for `loadCodeAssist`'s `planLabel`, falling back to `AntigravityUsageFetcher`
+  when `agy` is unavailable. The `agy` CLI's own login Keychain item (service `gemini`) is never read.
 - Keychain service name for a Claude config dir: `"Claude Code-credentials-"` + first 8 hex chars
   of SHA-256(dir path, no trailing slash). `~/.claude` has TWO candidates — the CLI uses the bare
   `"Claude Code-credentials"` when `CLAUDE_CONFIG_DIR` is unset but the hashed name when it is set
