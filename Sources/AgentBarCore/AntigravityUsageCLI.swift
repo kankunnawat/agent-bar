@@ -28,6 +28,7 @@ public enum AntigravityUsageCLI {
     static let timeoutSeconds: TimeInterval = 25
     static let killGraceSeconds: TimeInterval = 0.5
     static let pipeDrainGraceSeconds: TimeInterval = 0.5
+    static let maxOutputBytes = 4 * 1024 * 1024
     static let tempDirPrefix = "agentbar-agy-usage-"
     private static let unifiedSuffix = "-unified"
     private static let sessionSuffix = "-session"
@@ -68,6 +69,7 @@ public enum AntigravityUsageCLI {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .utility).async {
                     do {
+                        cleanupStaleTempDirs(now: now)
                         continuation.resume(returning: try fetch(tokenFileURL: tokenFileURL, now: now, home: home))
                     } catch {
                         continuation.resume(throwing: error)
@@ -78,17 +80,25 @@ public enum AntigravityUsageCLI {
     }
 
     /// Removes leftover temp directories left behind if the app was killed mid-probe.
+    /// Streams with `readdir` so a crowded `$TMPDIR` does not allocate an array of unrelated names.
     public static func cleanupStaleTempDirs(
         in directory: URL = FileManager.default.temporaryDirectory,
         olderThan maxAge: TimeInterval = 60,
         now: Date = Date()
     ) {
+        guard let dir = opendir(directory.path) else { return }
+        defer { closedir(dir) }
         let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]
-        ) else { return }
-        for url in entries where url.lastPathComponent.hasPrefix(tempDirPrefix) {
-            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        let prefixLen = tempDirPrefix.utf8.count
+        while let entry = readdir(dir) {
+            let name: String? = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
+                ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { cstr in
+                    strncmp(cstr, tempDirPrefix, prefixLen) == 0 ? String(cString: cstr) : nil
+                }
+            }
+            guard let name else { continue }
+            let url = directory.appendingPathComponent(name)
+            let modified = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
                 ?? .distantPast
             if now.timeIntervalSince(modified) > maxAge {
                 try? fm.removeItem(at: url)
@@ -241,18 +251,52 @@ extension AntigravityUsageCLI {
         process.standardOutput = stdout
         process.standardError = stderr
 
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-        try process.run()
-        // Close parent's write ends so EOF arrives as soon as the child closes them.
-        try? stdout.fileHandleForWriting.close()
-        try? stderr.fileHandleForWriting.close()
-
         let stopDraining = OSAllocatedUnfairLock(initialState: false)
         let outDrain = startPipeDrain(handle: stdout.fileHandleForReading, shouldStop: stopDraining)
         let errDrain = startPipeDrain(handle: stderr.fileHandleForReading, shouldStop: stopDraining)
 
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        do {
+            try process.run()
+        } catch {
+            try? stdout.fileHandleForWriting.close()
+            try? stderr.fileHandleForWriting.close()
+            stopDraining.withLock { $0 = true }
+            outDrain.done.wait()
+            errDrain.done.wait()
+            throw error
+        }
+        // Close parent's write ends so EOF arrives as soon as the child closes them.
+        try? stdout.fileHandleForWriting.close()
+        try? stderr.fileHandleForWriting.close()
+
+        let timedOut = waitForProcessAndPipes(
+            process: process, exited: exited, outDrain: outDrain, errDrain: errDrain,
+            stopDraining: stopDraining, timeout: timeout, killGrace: killGrace, pipeDrainGrace: pipeDrainGrace)
+        if timedOut {
+            throw FetchError.decoding("antigravity CLI timed out")
+        }
+        return ProcessRunResult(
+            exitCode: process.terminationStatus,
+            stdout: outDrain.data.withLock { $0 },
+            stderr: errDrain.data.withLock { $0 })
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private static func waitForProcessAndPipes(
+        process: Process,
+        exited: DispatchSemaphore,
+        outDrain: (data: OSAllocatedUnfairLock<Data>, done: DispatchSemaphore),
+        errDrain: (data: OSAllocatedUnfairLock<Data>, done: DispatchSemaphore),
+        stopDraining: OSAllocatedUnfairLock<Bool>,
+        timeout: TimeInterval,
+        killGrace: TimeInterval,
+        pipeDrainGrace: TimeInterval
+    ) -> Bool {
         let timedOut = exited.wait(timeout: .now() + timeout) == .timedOut
+        var outFinished = false
+        var errFinished = false
         if timedOut {
             if process.isRunning { process.terminate() }
             if exited.wait(timeout: .now() + killGrace) == .timedOut {
@@ -263,21 +307,15 @@ extension AntigravityUsageCLI {
         } else {
             // Child exited cleanly: give any inherited descendant a brief grace window to close pipes.
             let deadline = DispatchTime.now() + pipeDrainGrace
-            if outDrain.done.wait(timeout: deadline) == .timedOut
-                || errDrain.done.wait(timeout: deadline) == .timedOut {
+            outFinished = outDrain.done.wait(timeout: deadline) == .success
+            errFinished = errDrain.done.wait(timeout: deadline) == .success
+            if !outFinished || !errFinished {
                 stopDraining.withLock { $0 = true }
             }
         }
-        outDrain.done.wait()
-        errDrain.done.wait()
-
-        if timedOut {
-            throw FetchError.decoding("antigravity CLI timed out")
-        }
-        return ProcessRunResult(
-            exitCode: process.terminationStatus,
-            stdout: outDrain.data.withLock { $0 },
-            stderr: errDrain.data.withLock { $0 })
+        if !outFinished { outDrain.done.wait() }
+        if !errFinished { errDrain.done.wait() }
+        return timedOut
     }
 
     private static func startPipeDrain(
@@ -286,7 +324,7 @@ extension AntigravityUsageCLI {
     ) -> (data: OSAllocatedUnfairLock<Data>, done: DispatchSemaphore) {
         let storage = OSAllocatedUnfairLock(initialState: Data())
         let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .userInitiated).async {
             defer {
                 try? handle.close()
                 done.signal()
@@ -295,22 +333,24 @@ extension AntigravityUsageCLI {
             var buffer = [UInt8](repeating: 0, count: 65_536)
             var collected = Data()
             while true {
+                let stopping = shouldStop.withLock { $0 }
                 var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                let ready = poll(&pfd, 1, 50)
+                let ready = poll(&pfd, 1, stopping ? 0 : 50)
                 if ready > 0 {
                     if (pfd.revents & Int16(POLLIN)) != 0 {
                         let count = read(fd, &buffer, buffer.count)
                         if count > 0 {
-                            collected.append(contentsOf: buffer[0..<count])
-                            continue
+                            let remaining = maxOutputBytes - collected.count
+                            if remaining > 0 {
+                                collected.append(contentsOf: buffer[0..<min(count, remaining)])
+                            }
+                            if !stopping { continue }
                         }
-                        if count == 0 || errno != EINTR { break }
+                        if count == 0 || stopping || errno != EINTR { break }
                     } else if (pfd.revents & Int16(POLLHUP | POLLERR | POLLNVAL)) != 0 {
                         break
                     }
-                } else if ready == 0 {
-                    if shouldStop.withLock({ $0 }) { break }
-                } else if errno != EINTR {
+                } else if stopping || (ready < 0 && errno != EINTR) {
                     break
                 }
             }

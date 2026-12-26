@@ -253,6 +253,75 @@ private let cliUsageFixture = """
             try AntigravityUsageCLI.parseUsageOutput(Data(#"{"status":"SUCCESS","command":{"data":{"groups":[]}}}"#.utf8), now: now)
         }
     }
+}
+
+@Suite struct AntigravityCLIProcessTests {
+    let now = ISO8601.parse("2026-12-25T15:20:00Z")!
+
+    private func makeProfileDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agentbar-agy-proc-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test func runProcessReturnsCleanExitAndNonZeroExit() throws {
+        let dir = try makeProfileDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let okStart = Date()
+        let ok = try AntigravityUsageCLI.runProcess(
+            command: "/bin/echo",
+            arguments: ["hello"],
+            environment: ["PATH": "/bin:/usr/bin"],
+            workingDirectory: dir,
+            timeout: 2.0)
+        #expect(ok.exitCode == 0)
+        #expect(String(data: ok.stdout, encoding: .utf8) == "hello\n")
+        #expect(ok.stderr.isEmpty)
+        #expect(Date().timeIntervalSince(okStart) < 1.5)
+
+        let fail = try AntigravityUsageCLI.runProcess(
+            command: "/bin/sh",
+            arguments: ["-c", "printf 'bad' >&2; exit 42"],
+            environment: ["PATH": "/bin:/usr/bin"],
+            workingDirectory: dir,
+            timeout: 2.0)
+        #expect(fail.exitCode == 42)
+        #expect(fail.stdout.isEmpty)
+        #expect(String(data: fail.stderr, encoding: .utf8) == "bad")
+    }
+
+    @Test func runProcessDrainsLargeOutputOnBothPipes() throws {
+        let dir = try makeProfileDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let result = try AntigravityUsageCLI.runProcess(
+            command: "/bin/sh",
+            arguments: ["-c", "dd if=/dev/zero bs=1024 count=200 2>/dev/null; (dd if=/dev/zero bs=1024 count=200 2>/dev/null) >&2"],
+            environment: ["PATH": "/bin:/usr/bin"],
+            workingDirectory: dir,
+            timeout: 5.0)
+        #expect(result.exitCode == 0)
+        #expect(result.stdout.count == 200 * 1024)
+        #expect(result.stderr.count == 200 * 1024)
+    }
+
+    @Test func runProcessBoundsChattyDescendant() throws {
+        let dir = try makeProfileDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let start = Date()
+        let result = try AntigravityUsageCLI.runProcess(
+            command: "/bin/sh",
+            arguments: ["-c", "printf 'start:'; (i=0; while [ $i -lt 30 ]; do printf x; sleep 0.05; i=$((i+1)); done) &"],
+            environment: ["PATH": "/bin:/usr/bin"],
+            workingDirectory: dir,
+            timeout: 3.0,
+            killGrace: 0.2,
+            pipeDrainGrace: 0.2)
+        #expect(result.exitCode == 0)
+        #expect(String(data: result.stdout, encoding: .utf8)?.hasPrefix("start:") == true)
+        #expect(Date().timeIntervalSince(start) < 2.0)
+    }
 
     @Test func runProcessKillsChildIgnoringSIGTERMWithinDeadline() throws {
         let dir = try makeProfileDir()
