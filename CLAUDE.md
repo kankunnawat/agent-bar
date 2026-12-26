@@ -35,7 +35,7 @@ Claude Code, Codex, Cursor, and Antigravity usage across multiple accounts.
   Because T3's usage probe now runs `agy usage --json` in a throwaway directory (deleting `usage-home`'s
   token file), idle profiles hold an expired `antigravity-acp` token. `AntigravityUsageCLI` mirrors T3:
   it copies the token file into a `0700` temp HOME with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`,
-  `AGY_ACP_FORCE_FILE_TOKEN_STORAGE=1`, and `SSH_CONNECTION` set (no Keychain prompt, no write-back),
+  `AGY_ACP_FORCE_FILE_STORAGE=1`, and `SSH_CONNECTION` set (no Keychain prompt, no write-back),
   runs `agy usage --json` (returning both Gemini 5h/weekly and Claude/GPT 5h/weekly pools), and uses the
   temp-refreshed access token for `loadCodeAssist`'s `planLabel`, falling back to `AntigravityUsageFetcher`
   when `agy` is unavailable. The `agy` CLI's own login Keychain item (service `gemini`) is never read.

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 
@@ -14,7 +15,7 @@ public struct AntigravityCLIResult: Sendable, Equatable {
 public typealias AntigravityCLIProbe = @Sendable (URL, Date) async throws -> AntigravityCLIResult?
 public typealias AntigravityProcessRunner = @Sendable (String, [String], [String: String], URL) throws -> ProcessRunResult
 
-/// Queries `agy usage --json` in a throwaway HOME holding a copy of one
+/// Queries `agy usage --json` in a throwaway HOME holding a byte copy of one
 /// Antigravity profile's token file.
 ///
 /// T3 Code's own usage probe runs the same pattern (deleting any persistent
@@ -25,6 +26,9 @@ public typealias AntigravityProcessRunner = @Sendable (String, [String], [String
 /// (5h + weekly) and Claude/GPT (5h + weekly) buckets.
 public enum AntigravityUsageCLI {
     static let timeoutSeconds: TimeInterval = 25
+    static let killGraceSeconds: TimeInterval = 0.5
+    static let pipeDrainGraceSeconds: TimeInterval = 0.5
+    static let tempDirPrefix = "agentbar-agy-usage-"
     private static let unifiedSuffix = "-unified"
     private static let sessionSuffix = "-session"
 
@@ -59,7 +63,8 @@ public enum AntigravityUsageCLI {
     public static func liveProbe(
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> AntigravityCLIProbe {
-        { tokenFileURL, now in
+        cleanupStaleTempDirs()
+        return { tokenFileURL, now in
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .utility).async {
                     do {
@@ -68,6 +73,25 @@ public enum AntigravityUsageCLI {
                         continuation.resume(throwing: error)
                     }
                 }
+            }
+        }
+    }
+
+    /// Removes leftover temp directories left behind if the app was killed mid-probe.
+    public static func cleanupStaleTempDirs(
+        in directory: URL = FileManager.default.temporaryDirectory,
+        olderThan maxAge: TimeInterval = 60,
+        now: Date = Date()
+    ) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]
+        ) else { return }
+        for url in entries where url.lastPathComponent.hasPrefix(tempDirPrefix) {
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                ?? .distantPast
+            if now.timeIntervalSince(modified) > maxAge {
+                try? fm.removeItem(at: url)
             }
         }
     }
@@ -82,15 +106,19 @@ public enum AntigravityUsageCLI {
         let resolvedExecutable = executableLookup.map { $0() } ?? findExecutable(home: home)
         guard let executable = resolvedExecutable else { return nil }
         let fm = FileManager.default
-        let tempDir = fm.temporaryDirectory.appendingPathComponent("agentbar-agy-usage-\(UUID().uuidString)")
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("\(tempDirPrefix)\(UUID().uuidString)")
         let cliDir = tempDir.appendingPathComponent(".gemini/antigravity-cli")
         try fm.createDirectory(at: cliDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tempDir.path)
         defer { try? fm.removeItem(at: tempDir) }
 
+        // Read bytes rather than copyItem so a symlinked token file can never be written through.
+        let tokenBytes = try Data(contentsOf: tokenFileURL)
         let filename = tokenFileURL.lastPathComponent
         let copiedToken = cliDir.appendingPathComponent(filename)
-        try fm.copyItem(at: tokenFileURL, to: copiedToken)
-        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copiedToken.path)
+        guard fm.createFile(atPath: copiedToken.path, contents: tokenBytes, attributes: [.posixPermissions: 0o600]) else {
+            throw FetchError.decoding("could not stage temporary antigravity token")
+        }
         if filename.hasSuffix(unifiedSuffix) {
             let marker = cliDir.appendingPathComponent(filename + sessionSuffix)
             fm.createFile(atPath: marker.path, contents: Data(), attributes: [.posixPermissions: 0o600])
@@ -111,7 +139,7 @@ public enum AntigravityUsageCLI {
                 return nil
             }
             let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            Log.fetch.error("antigravity CLI failed (exit \(result.exitCode)): \(detail, privacy: .public)")
+            Log.fetch.error("antigravity CLI failed (exit \(result.exitCode)): \(detail, privacy: .private)")
             throw FetchError.decoding("antigravity CLI failed (exit \(result.exitCode))")
         }
 
@@ -124,6 +152,7 @@ public enum AntigravityUsageCLI {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let output = try? decoder.decode(CLIUsageOutput.self, from: data),
+              output.status == "SUCCESS",
               let groups = output.command?.data?.groups else {
             throw FetchError.decoding("malformed JSON in agy usage output")
         }
@@ -132,8 +161,11 @@ public enum AntigravityUsageCLI {
         for group in groups {
             let label = group.name.map(AntigravityUsageFetcher.groupLabel)
             for bucket in group.buckets ?? [] {
+                // `agy usage --json` omits remaining_fraction when unknown (unlike raw proto3 HTTP);
+                // skip unknown buckets instead of reporting them as 100% used.
+                guard let remaining = bucket.remainingFraction, remaining.isFinite else { continue }
                 let window = AntigravityUsageFetcher.window(
-                    remaining: bucket.remainingFraction, resetTime: bucket.resetTime, label: label)
+                    remaining: remaining, resetTime: bucket.resetTime, label: label)
                 switch bucket.window {
                 case "5h": session.append(window)
                 case "weekly": weekly.append(window)
@@ -153,7 +185,7 @@ public enum AntigravityUsageCLI {
             "HOME": tempHome,
             "USERPROFILE": tempHome,
             "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
-            "AGY_ACP_FORCE_FILE_TOKEN_STORAGE": "1",
+            "AGY_ACP_FORCE_FILE_STORAGE": "1",
             "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
             // Prevents the CLI from falling back to the macOS login Keychain.
             "SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0",
@@ -163,35 +195,40 @@ public enum AntigravityUsageCLI {
     static func findExecutable(
         home: URL,
         pathEnv: String? = ProcessInfo.processInfo.environment["PATH"],
-        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+        resolvePath: (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
     ) -> String? {
-        var candidates = [
-            "/opt/homebrew/bin/agy",
-            "/opt/homebrew/bin/antigravity",
-            "/usr/local/bin/agy",
-            "/usr/local/bin/antigravity",
-            home.appendingPathComponent(".local/bin/agy").path,
-            home.appendingPathComponent(".local/bin/antigravity").path,
+        var dirs = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            home.appendingPathComponent(".local/bin").path,
         ]
         if let pathEnv {
-            for dir in pathEnv.split(separator: ":") where !dir.isEmpty {
-                candidates.append("\(dir)/agy")
-                candidates.append("\(dir)/antigravity")
-            }
+            dirs.append(contentsOf: pathEnv.split(separator: ":").map(String.init).filter { !$0.isEmpty })
         }
-        var seen: Set<String> = []
-        for path in candidates where seen.insert(path).inserted {
-            if isExecutable(path) { return path }
+        var seenDirs: Set<String> = []
+        let uniqueDirs = dirs.filter { seenDirs.insert($0).inserted }
+        // Prefer `agy` across all search dirs before `antigravity`, and reject IDE `.app` wrappers.
+        for name in ["agy", "antigravity"] {
+            for dir in uniqueDirs {
+                let candidate = "\(dir)/\(name)"
+                guard isExecutable(candidate), !resolvePath(candidate).contains(".app/") else { continue }
+                return candidate
+            }
         }
         return nil
     }
+}
 
+extension AntigravityUsageCLI {
     static func runProcess(
         command: String,
         arguments: [String],
         environment: [String: String],
         workingDirectory: URL,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        killGrace: TimeInterval = killGraceSeconds,
+        pipeDrainGrace: TimeInterval = pipeDrainGraceSeconds
     ) throws -> ProcessRunResult {
         let process = Process()
         let stdout = Pipe()
@@ -203,37 +240,89 @@ public enum AntigravityUsageCLI {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = stdout
         process.standardError = stderr
+
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         try process.run()
+        // Close parent's write ends so EOF arrives as soon as the child closes them.
+        try? stdout.fileHandleForWriting.close()
+        try? stderr.fileHandleForWriting.close()
 
-        let timedOut = OSAllocatedUnfairLock(initialState: false)
-        let killer = DispatchWorkItem {
-            timedOut.withLock { $0 = true }
+        let stopDraining = OSAllocatedUnfairLock(initialState: false)
+        let outDrain = startPipeDrain(handle: stdout.fileHandleForReading, shouldStop: stopDraining)
+        let errDrain = startPipeDrain(handle: stderr.fileHandleForReading, shouldStop: stopDraining)
+
+        let timedOut = exited.wait(timeout: .now() + timeout) == .timedOut
+        if timedOut {
             if process.isRunning { process.terminate() }
+            if exited.wait(timeout: .now() + killGrace) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + 1)
+            }
+            stopDraining.withLock { $0 = true }
+        } else {
+            // Child exited cleanly: give any inherited descendant a brief grace window to close pipes.
+            let deadline = DispatchTime.now() + pipeDrainGrace
+            if outDrain.done.wait(timeout: deadline) == .timedOut
+                || errDrain.done.wait(timeout: deadline) == .timedOut {
+                stopDraining.withLock { $0 = true }
+            }
         }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
+        outDrain.done.wait()
+        errDrain.done.wait()
 
-        let errorHandle = stderr.fileHandleForReading
-        let errorOutput = OSAllocatedUnfairLock(initialState: Data())
-        let errorDrained = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            let data = errorHandle.readDataToEndOfFile()
-            errorOutput.withLock { $0 = data }
-            errorDrained.signal()
-        }
-        let output = stdout.fileHandleForReading.readDataToEndOfFile()
-        errorDrained.wait()
-        process.waitUntilExit()
-        killer.cancel()
-
-        if timedOut.withLock({ $0 }) {
+        if timedOut {
             throw FetchError.decoding("antigravity CLI timed out")
         }
         return ProcessRunResult(
-            exitCode: process.terminationStatus, stdout: output, stderr: errorOutput.withLock { $0 })
+            exitCode: process.terminationStatus,
+            stdout: outDrain.data.withLock { $0 },
+            stderr: errDrain.data.withLock { $0 })
+    }
+
+    private static func startPipeDrain(
+        handle: FileHandle,
+        shouldStop: OSAllocatedUnfairLock<Bool>
+    ) -> (data: OSAllocatedUnfairLock<Data>, done: DispatchSemaphore) {
+        let storage = OSAllocatedUnfairLock(initialState: Data())
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+            defer {
+                try? handle.close()
+                done.signal()
+            }
+            let fd = handle.fileDescriptor
+            var buffer = [UInt8](repeating: 0, count: 65_536)
+            var collected = Data()
+            while true {
+                var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                let ready = poll(&pfd, 1, 50)
+                if ready > 0 {
+                    if (pfd.revents & Int16(POLLIN)) != 0 {
+                        let count = read(fd, &buffer, buffer.count)
+                        if count > 0 {
+                            collected.append(contentsOf: buffer[0..<count])
+                            continue
+                        }
+                        if count == 0 || errno != EINTR { break }
+                    } else if (pfd.revents & Int16(POLLHUP | POLLERR | POLLNVAL)) != 0 {
+                        break
+                    }
+                } else if ready == 0 {
+                    if shouldStop.withLock({ $0 }) { break }
+                } else if errno != EINTR {
+                    break
+                }
+            }
+            let finalData = collected
+            storage.withLock { $0 = finalData }
+        }
+        return (storage, done)
     }
 }
 
 private struct CLIUsageOutput: Decodable {
+    let status: String?
     let command: CLIUsageCommand?
 }
 

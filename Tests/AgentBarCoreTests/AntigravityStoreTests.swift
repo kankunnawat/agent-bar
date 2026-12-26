@@ -133,11 +133,40 @@ import Testing
         #expect(snap.planLabel == "Google AI Ultra")
     }
 
-    @Test func cliProbeUnauthorizedMapsToTokenRejected() async throws {
+    @Test func cliProbeUnauthorizedWithFreshTokenDoesNotFallBackToHTTP() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try writeToken(expiry: "2099-01-01T00:00:00Z")
+        let transport = MockTransport(status: 200, json: "{}")
+        let store = try makeStore(transport: transport, antigravityProbe: { _, _ in throw FetchError.unauthorized })
+        #expect(try await refreshedState(store) == .stale("token rejected — start antigravity in T3"))
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test func cliProbeTransientFailureWithExpiredTokenSurfacesError() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         try writeToken(expiry: "2020-01-01T00:00:00Z")
-        let store = try makeStore(antigravityProbe: { _, _ in throw FetchError.unauthorized })
-        #expect(try await refreshedState(store) == .stale("token rejected — start antigravity in T3"))
+        let transport = MockTransport(status: 200, json: "{}")
+        let store = try makeStore(transport: transport, antigravityProbe: { _, _ in
+            throw FetchError.decoding("antigravity CLI timed out")
+        })
+        #expect(try await refreshedState(store) == .error("unexpected response: antigravity CLI timed out"))
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test func cliProbeReturningNilFallsBackToHTTPWhenTokenIsFresh() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try writeToken(expiry: "2099-01-01T00:00:00Z")
+        let quota = #"{"buckets":[{"modelId":"gemini-3-pro","remainingFraction":0.75,"resetTime":"2099-01-01T00:00:00Z"}]}"#
+        let transport = MockTransport([{ request in
+            let isQuota = request.url?.absoluteString.hasSuffix(":retrieveUserQuota") == true
+            return HTTPResponse(status: 200, data: Data((isQuota ? quota : "{}").utf8))
+        }])
+        let store = try makeStore(transport: transport, antigravityProbe: { _, _ in nil })
+        guard case .ok(let snap) = try await refreshedState(store) else {
+            Issue.record("expected HTTP fallback when probe returns nil")
+            return
+        }
+        #expect(snap.worstSession?.usedPercent == 25)
     }
 
     @Test func cliProbeTransientFailureFallsBackToHTTPWhenTokenIsFresh() async throws {
