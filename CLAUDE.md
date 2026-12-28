@@ -9,7 +9,7 @@ Claude Code, Codex, Cursor, and Antigravity usage across multiple accounts.
 
 - `swift test` — run the test suite
 - `make app` — release build + bundle at `dist/AgentBar.app`, signed with `AgentBar Dev` when that cert exists (`Packaging/make-signing-cert.sh`), ad-hoc otherwise
-- `make install` — copy the bundle to `/Applications` (run `killall AgentBar` first if it's running)
+- `make install` — copy the bundle to `/Applications` and delete the `dist` copy, which Spotlight would list as a second app (run `killall AgentBar` first if it's running)
 - `make zip` — build + `ditto`-zip the bundle to `dist/AgentBar.zip` for sharing (receiver needs one-time "Open Anyway" in System Settings)
 - `swiftlint lint --quiet` — must report zero violations (config: `.swiftlint.yml`)
 

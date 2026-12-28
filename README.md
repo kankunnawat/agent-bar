@@ -21,7 +21,7 @@ It uses undocumented usage endpoints that can change or break without notice.
 
 ## Build and install
 
-    make install    # builds dist/AgentBar.app and copies it to /Applications
+    make install    # builds dist/AgentBar.app, copies it to /Applications, then deletes the dist copy
 
 Other targets:
 

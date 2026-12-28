@@ -34,6 +34,8 @@ app: $(BIN)
 install: app
 	rm -rf /Applications/AgentBar.app
 	cp -R $(APP) /Applications/AgentBar.app
+	# A bundle left in dist shows up in Spotlight as a second app.
+	rm -rf $(APP)
 	@echo "Installed /Applications/AgentBar.app"
 
 zip: app
