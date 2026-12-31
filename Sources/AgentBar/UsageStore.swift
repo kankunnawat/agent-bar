@@ -10,12 +10,13 @@ struct AccountRow: Identifiable {
 
 @MainActor
 @Observable
-// swiftlint:disable:next type_body_length
 final class UsageStore {
     private(set) var rows: [AccountRow] = []
     private(set) var statuses: [Provider: ProviderStatus] = [:]
     private(set) var lastRefreshed: Date?
     private(set) var isRefreshing = false
+    /// The last refresh found no network: rows hold their last readings.
+    private(set) var isOffline = false
     private(set) var config: AppConfig
     private(set) var costByAccount: [String: UsageCost] = [:]
     private(set) var historyByAccount: [String: [HistoryEntry]] = [:]
@@ -31,6 +32,12 @@ final class UsageStore {
     private let history: UsageHistoryStore
     private var alertEngine: AlertEngine
     private var retryAfterByAccount: [String: Date] = [:]
+    /// Last good reading per account. It outlives a failed refresh, so a row
+    /// can still show it once the Mac turns out to be offline.
+    private(set) var lastReadings: [String: UsageSnapshot] = [:]
+    /// Rows the user is retrying; they show as loading and keep their state.
+    private(set) var retrying: Set<String> = []
+    private var refreshCycle = 0
     private var loopTask: Task<Void, Never>?
     private var statusFetchedAt: Date?
     private var costFetchedAt: Date?
@@ -100,10 +107,13 @@ final class UsageStore {
     func refreshNow() async {
         isRefreshing = true
         defer { isRefreshing = false }
+        refreshCycle += 1
+        let cycle = refreshCycle
         let now = Date()
         let visible = rows.filter { !$0.account.hidden }
+        let watched = ConnectivityTransport(transport)
         let ctx = FetchContext(
-            homePath: home.path, transport: transport, now: now,
+            homePath: home.path, transport: watched, now: now,
             cache: tokenCache, antigravityProbe: antigravityProbe)
         retryAfterByAccount = retryAfterByAccount.filter { $0.value > now }
         let suppressed = retryAfterByAccount
@@ -123,17 +133,17 @@ final class UsageStore {
             for await (id, state, retryAfter) in group { collected[id] = (state, retryAfter) }
             return collected
         }
-        for index in rows.indices {
-            guard let (state, retryAfter) = results[rows[index].id] else { continue }
-            rows[index].state = state
-            if let retryAfter { retryAfterByAccount[rows[index].id] = retryAfter }
-        }
+        let offline = await foundOffline(watched, visible: visible, states: results.mapValues(\.0))
+        // A newer refresh started meanwhile; its answer is the current one.
+        guard cycle == refreshCycle else { return }
+        isOffline = offline
+        apply(results)
+        if !isOffline { lastRefreshed = now }
         await recordHistory(results: results, now: now)
-        lastRefreshed = now
         Log.fetch.debug("refresh cycle: \(visible.count) accounts")
 
         // Status pages every 5 minutes.
-        if statusFetchedAt.map({ now.timeIntervalSince($0) > 300 }) ?? true {
+        if !isOffline, statusFetchedAt.map({ now.timeIntervalSince($0) > 300 }) ?? true {
             statusFetchedAt = now
             for provider in Provider.allCases {
                 statuses[provider] = await StatusFetcher.fetch(provider: provider, transport: transport)
@@ -142,10 +152,42 @@ final class UsageStore {
 
         await scanCostsIfDue(visible: visible, now: now)
 
-        if config.alerts.enabled {
+        if config.alerts.enabled, !isOffline {
             let alertRows = shownRows.map { (account: $0.account, state: $0.state) }
             let events = alertEngine.evaluate(alertRows, now: now)
             if !events.isEmpty { onAlerts?(events) }
+        }
+    }
+
+    /// Whether the refresh that used `watched` found the Mac offline. When no
+    /// server answered and no error settles it, a public status page does: one
+    /// from a provider that did not just fail, when there is one.
+    private func foundOffline(
+        _ watched: ConnectivityTransport, visible: [AccountRow], states: [String: AccountState]
+    ) async -> Bool {
+        let signedIn = visible.filter { states[$0.id] != .signedOut }
+        guard !signedIn.isEmpty else { return false } // nothing on screen to go stale
+        if watched.connectivity == .unknown {
+            // `agy` reaches Google itself, outside `watched`.
+            if states.values.contains(where: \.isReading) { return false }
+            let failed = Set(signedIn.filter { states[$0.id]?.isFailure == true }.map(\.account.provider))
+            _ = await StatusFetcher.fetch(provider: StatusFetcher.witness(avoiding: failed), transport: watched)
+        }
+        return watched.connectivity != .online
+    }
+
+    private func apply(_ results: [String: (AccountState, Date?)]) {
+        for index in rows.indices {
+            let id = rows[index].id
+            guard let (state, retryAfter) = results[id] else { continue }
+            switch state {
+            case .ok(let snap): lastReadings[id] = snap
+            case .signedOut: lastReadings[id] = nil // the next login may be another account
+            case .loading, .stale, .error, .failed: break
+            }
+            rows[index].state = state.resolved(previous: rows[index].state, isOffline: isOffline)
+            if let retryAfter { retryAfterByAccount[id] = retryAfter }
+            retrying.remove(id) // answered: status pages and cost scans still follow
         }
     }
 
@@ -189,170 +231,6 @@ final class UsageStore {
         }
     }
 
-    private struct FetchContext: Sendable {
-        let homePath: String
-        let transport: any HTTPTransport
-        let now: Date
-        let cache: ClaudeTokenCache
-        let antigravityProbe: AntigravityCLIProbe?
-    }
-
-    /// Returns (account id, new state, retry-after date when rate limited).
-    private nonisolated static func fetchState(
-        for account: Account, context: FetchContext
-    ) async -> (String, AccountState, Date?) { // swiftlint:disable:this large_tuple
-        let state = await fetchStateOnly(for: account, context: context)
-        return (account.id, state.0, state.1)
-    }
-
-    /// Serves a Claude token from the in-memory cache, reading the keychain only
-    /// on a miss. The primary keychain path shells out to `/usr/bin/security`
-    /// for silent reads; failed reads are still cached briefly so SecItem
-    /// fallback prompts cannot repeat on every refresh tick.
-    private nonisolated static func claudeCredentials(
-        service: String, configDir: String, homeDir: String, now: Date, cache: ClaudeTokenCache
-    ) async throws -> ClaudeCredentials {
-        if let cached = await cache.serve(service: service, now: now) {
-            switch cached {
-            case .credentials(let creds):
-                return creds
-            case .failedRead(let error):
-                throw error
-            }
-        }
-        do {
-            let creds = try ClaudeCredentials.load(configDir: configDir, homeDir: homeDir)
-            await cache.store(service: service, credentials: creds, readAt: now)
-            return creds
-        } catch let error as FetchError {
-            await cache.recordFailedRead(service: service, at: now, failure: error)
-            throw error
-        } catch {
-            await cache.recordFailedRead(
-                service: service, at: now, failure: .credentialsMissing(error.localizedDescription))
-            throw error
-        }
-    }
-
-    private nonisolated static func claudeState(
-        account: Account, homePath: String, transport: any HTTPTransport, now: Date, cache: ClaudeTokenCache
-    ) async throws -> AccountState {
-        let service = ClaudeKeychain.serviceName(forConfigDir: account.path, homeDir: homePath)
-        let creds = try await claudeCredentials(
-            service: service, configDir: account.path, homeDir: homePath, now: now, cache: cache)
-        if creds.isExpired(now: now) { return .stale("token expired — open claude to refresh") }
-        do {
-            var snap = try await ClaudeUsageFetcher.fetch(accessToken: creds.accessToken, transport: transport, now: now)
-            // Identity proof for the hover card: which plan the resolved
-            // credential belongs to, not just which config dir the row labels.
-            snap.planLabel = creds.subscriptionType
-            return .ok(snap)
-        } catch FetchError.unauthorized {
-            await cache.invalidate(service: service) // token rotated — re-read next cycle
-            throw FetchError.unauthorized
-        }
-    }
-
-    private nonisolated static func codexState(
-        account: Account, transport: any HTTPTransport, now: Date
-    ) async throws -> AccountState {
-        var creds = try CodexCredentials.load(homeDir: account.path)
-        let authURL = URL(fileURLWithPath: account.path).appendingPathComponent("auth.json")
-        if creds.needsRefresh(now: now) {
-            creds = try await CodexTokenRefresher.refresh(
-                authFileURL: authURL, credentials: creds, transport: transport, now: now)
-        }
-        do {
-            return .ok(try await CodexUsageFetcher.fetch(
-                accessToken: creds.accessToken, accountID: creds.accountID, transport: transport, now: now))
-        } catch FetchError.unauthorized where !creds.isAPIKey {
-            // One retry after forced refresh on 401.
-            creds = try await CodexTokenRefresher.refresh(
-                authFileURL: authURL, credentials: creds, transport: transport, now: now)
-            return .ok(try await CodexUsageFetcher.fetch(
-                accessToken: creds.accessToken, accountID: creds.accountID, transport: transport, now: now))
-        }
-    }
-
-    /// Read-only, like Claude: Cursor refreshes its own token.
-    private nonisolated static func cursorState(
-        account: Account, transport: any HTTPTransport, now: Date
-    ) async throws -> AccountState {
-        let creds = try CursorCredentials.load(cursorDir: account.path)
-        if creds.isExpired(now: now) { return .stale("token expired — open cursor to refresh") }
-        return .ok(try await CursorUsageFetcher.fetch(credentials: creds, transport: transport, now: now))
-    }
-
-    // Central error dispatch; splitting the catch chain hurts cohesion.
-    // swiftlint:disable:next cyclomatic_complexity
-    private nonisolated static func fetchStateOnly(
-        for account: Account, context: FetchContext
-    ) async -> (AccountState, Date?) {
-        do {
-            switch account.provider {
-            case .claude:
-                return (try await claudeState(
-                    account: account, homePath: context.homePath, transport: context.transport,
-                    now: context.now, cache: context.cache), nil)
-            case .codex:
-                return (try await codexState(account: account, transport: context.transport, now: context.now), nil)
-            case .cursor:
-                return (try await cursorState(account: account, transport: context.transport, now: context.now), nil)
-            case .antigravity:
-                return (try await AntigravityUsageCLI.fetchAccountState(
-                    profileDir: URL(fileURLWithPath: account.path),
-                    transport: context.transport, now: context.now, probe: context.antigravityProbe), nil)
-            }
-        } catch FetchError.unauthorized {
-            switch account.provider {
-            case .claude: return (.stale("token rejected — open claude to refresh"), nil)
-            case .codex: return (.error("unauthorized — run codex login"), nil)
-            case .cursor: return (.stale("token rejected — open cursor to refresh"), nil)
-            case .antigravity: return (.stale("token rejected — start antigravity in T3"), nil)
-            }
-        } catch FetchError.signedOut {
-            return (.signedOut, nil)
-        } catch FetchError.rateLimited(let retryAfter) {
-            let when = retryAfter.map { Aggregation.countdown(to: $0, from: context.now) } ?? "later"
-            return (.error("rate limited — retrying \(when)"), retryAfter ?? context.now.addingTimeInterval(300))
-        } catch FetchError.keychainDenied {
-            Log.keychain.error("keychain access denied for \(account.id, privacy: .public)")
-            return (.error("keychain access denied — click to retry"), nil)
-        } catch FetchError.credentialsMissing(let message) {
-            Log.fetch.error("credentials missing for \(account.id, privacy: .public): \(message, privacy: .public)")
-            return (.error(message), nil)
-        } catch FetchError.conflictingCredentials(let message) {
-            Log.keychain.error("credential conflict for \(account.id, privacy: .public): \(message, privacy: .public)")
-            return (.error(message), nil)
-        } catch FetchError.server(let code) {
-            Log.fetch.error("server error \(code) for \(account.id, privacy: .public)")
-            return (.error("server error (\(code))"), nil)
-        } catch FetchError.decoding(let message) {
-            Log.fetch.error("decode failure for \(account.id, privacy: .public): \(message, privacy: .public)")
-            return (.error("unexpected response: \(message)"), nil)
-        } catch {
-            Log.fetch.error("fetch failed for \(account.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return (.error(error.localizedDescription), nil)
-        }
-    }
-
-    var shownRows: [AccountRow] {
-        rows.filter { RowPresentation.isShown($0.account, state: $0.state) }
-    }
-
-    /// Combined API-rate estimate across visible accounts, for the footer.
-    var totalCost: UsageCost {
-        shownRows
-            .compactMap { costByAccount[$0.id] }
-            .reduce(.zero, +)
-    }
-
-    var iconState: IconState {
-        IconStateBuilder.build(
-            states: shownRows.map { ($0.id, $0.state) },
-            pinnedID: config.pinnedAccountID)
-    }
-
     var pinnedAccountID: String? { config.pinnedAccountID }
 
     func setPinned(id: String?) {
@@ -376,25 +254,19 @@ final class UsageStore {
         updateConfig { $0.accountOrder = order }
     }
 
-    /// Single-account refresh (used by "click to retry" rows).
+    /// "Click to retry" on a row. It runs the full refresh, so one code path
+    /// decides every row and whether the Mac is offline.
     func refreshAccount(id: String) async {
-        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
-        let account = rows[index].account
-        rows[index].state = .loading
+        guard let account = rows.first(where: { $0.id == id })?.account else { return }
+        retrying.insert(id)
+        defer { retrying.remove(id) } // when a newer refresh took over
+        retryAfterByAccount[id] = nil // the user asked: do not wait out Retry-After
         // Manual retry forces a fresh keychain read (e.g. after the user opened
         // Claude to refresh, or granted keychain access).
         if account.provider == .claude {
             let service = ClaudeKeychain.serviceName(forConfigDir: account.path, homeDir: home.path)
             await tokenCache.invalidate(service: service)
         }
-        let ctx = FetchContext(
-            homePath: home.path, transport: transport, now: Date(),
-            cache: tokenCache, antigravityProbe: antigravityProbe)
-        let (state, retryAfter) = await Self.fetchStateOnly(for: account, context: ctx)
-        if let refreshedIndex = rows.firstIndex(where: { $0.id == id }) {
-            rows[refreshedIndex].state = state
-            retryAfterByAccount[id] = retryAfter // nil clears stale rate-limit suppression
-        }
-        await recordHistory(results: [id: (state, retryAfter)], now: Date())
+        await refreshNow()
     }
 }

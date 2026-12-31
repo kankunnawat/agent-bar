@@ -36,7 +36,12 @@ import Testing
         try Data(json.utf8).write(to: file)
     }
 
-    /// The row's state after a single-account refresh.
+    /// Requests about an account, without the public status pages.
+    private func accountRequests(_ transport: MockTransport) -> [URLRequest] {
+        transport.requests.filter { $0.url?.host()?.hasPrefix("status.") != true }
+    }
+
+    /// The row's state after a retry.
     private func refreshedState(_ store: UsageStore) async throws -> AccountState {
         let row = try #require(store.rows.first)
         await store.refreshAccount(id: row.id)
@@ -102,13 +107,14 @@ import Testing
         let transport = MockTransport(status: 200, json: "{}")
         let store = try makeStore(transport: transport)
         #expect(try await refreshedState(store) == .stale("token expired — start antigravity in T3"))
-        #expect(transport.requests.isEmpty)
+        #expect(accountRequests(transport).isEmpty)
     }
 
     @Test func expiredTokenFetchesViaCLIProbeAndLoadsPlanLabel() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         try writeToken(expiry: "2020-01-01T00:00:00Z", access: "expired-tok")
         let transport = MockTransport([{ request in
+            if request.url?.host()?.hasPrefix("status.") == true { return HTTPResponse(status: 200, data: Data()) }
             #expect(request.url?.absoluteString.hasSuffix(":loadCodeAssist") == true)
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fresh-tok")
             return HTTPResponse(status: 200, data: Data(#"{"paidTier":{"name":"Google AI Ultra"}}"#.utf8))
@@ -139,7 +145,28 @@ import Testing
         let transport = MockTransport(status: 200, json: "{}")
         let store = try makeStore(transport: transport, antigravityProbe: { _, _ in throw FetchError.unauthorized })
         #expect(try await refreshedState(store) == .stale("token rejected — start antigravity in T3"))
-        #expect(transport.requests.isEmpty)
+        #expect(accountRequests(transport).isEmpty)
+    }
+
+    /// `agy` says "please sign in" for an expired token whether Google refused
+    /// it or the Mac is offline, so only a real refusal may read "rejected".
+    @Test func cliProbeUnauthorizedWithExpiredTokenOfflineReportsOffline() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try writeToken(expiry: "2020-01-01T00:00:00Z")
+        let store = try makeStore(
+            transport: MockTransport([{ _ in throw URLError(.notConnectedToInternet) }]),
+            antigravityProbe: { _, _ in throw FetchError.unauthorized })
+        #expect(try await refreshedState(store) == .failed(URLError(.notConnectedToInternet).localizedDescription))
+        #expect(store.isOffline)
+    }
+
+    @Test func cliProbeUnauthorizedWithExpiredTokenOnlineIsRejected() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try writeToken(expiry: "2020-01-01T00:00:00Z")
+        let store = try makeStore(
+            transport: MockTransport(status: 401, json: "{}"),
+            antigravityProbe: { _, _ in throw FetchError.unauthorized })
+        #expect(try await refreshedState(store) == .stale("token rejected — start antigravity in T3"))
     }
 
     @Test func cliProbeTransientFailureWithExpiredTokenSurfacesError() async throws {
@@ -149,8 +176,8 @@ import Testing
         let store = try makeStore(transport: transport, antigravityProbe: { _, _ in
             throw FetchError.decoding("antigravity CLI timed out")
         })
-        #expect(try await refreshedState(store) == .error("unexpected response: antigravity CLI timed out"))
-        #expect(transport.requests.isEmpty)
+        #expect(try await refreshedState(store) == .failed("unexpected response: antigravity CLI timed out"))
+        #expect(accountRequests(transport).isEmpty)
     }
 
     @Test func cliProbeReturningNilFallsBackToHTTPWhenTokenIsFresh() async throws {

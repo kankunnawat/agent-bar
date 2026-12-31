@@ -38,7 +38,7 @@ struct SettingsView: View {
                 .font(.system(size: 11)).foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        ForEach(store.store.rows) { row in
+        ForEach(store.store.displayedRows) { row in
             SettingsAccountRow(row: row, store: store)
         }
         HStack {

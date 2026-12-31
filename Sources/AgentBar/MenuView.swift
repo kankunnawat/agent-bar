@@ -38,6 +38,7 @@ struct MenuView: View {
                             .onDrop(of: [.text], delegate: RowDropDelegate(targetID: row.id, store: store))
                     }
                 }
+                .opacity(store.isOffline ? 0.6 : 1)
             }
             Divider()
             footer
@@ -48,7 +49,7 @@ struct MenuView: View {
     }
 
     private func recommendedIDs(now: Date) -> [Provider: String] {
-        let states = store.rows.map { (account: $0.account, state: $0.state) }
+        let states = store.displayedRows.map { (account: $0.account, state: $0.state) }
         var map: [Provider: String] = [:]
         for provider in Provider.allCases {
             if let id = RiskPresentation.recommendedAlternativeID(
@@ -71,12 +72,20 @@ struct MenuView: View {
             isRecommendedAlternative: recommended[row.account.provider] == row.id,
             alerts: store.config.alerts,
             history: store.historyByAccount[row.id] ?? [],
+            isOffline: store.isOffline,
             onTogglePrimary: { store.setPinned(id: isPrimary ? nil : row.id) },
             onRetry: { Task { await store.refreshAccount(id: row.id) } })
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if store.isOffline {
+                Label(RowPresentation.offlineLine(readingsFrom: store.oldestReading, now: Date()),
+                      systemImage: "wifi.slash")
+                    .font(.system(size: MenuMetrics.caption, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
             if Provider.allCases.contains(where: { store.statuses[$0]?.indicator.incidentDescription != nil }) {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Provider.allCases, id: \.rawValue) { provider in
@@ -99,7 +108,7 @@ struct MenuView: View {
                         .lineLimit(1)
                 }
                 Spacer()
-                if let last = store.lastRefreshed {
+                if let last = store.lastRefreshed, !store.isOffline {
                     Text(last.formatted(date: .omitted, time: .shortened))
                         .font(.system(size: MenuMetrics.caption)).monospacedDigit().foregroundStyle(.tertiary)
                         .help("Last refreshed")

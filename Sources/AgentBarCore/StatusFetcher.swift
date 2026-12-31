@@ -32,6 +32,12 @@ public enum StatusFetcher {
         }
     }
 
+    /// Whose status page to ask whether the network works: not a provider that
+    /// just failed, unless all of them did.
+    public static func witness(avoiding failed: Set<Provider>) -> Provider {
+        Provider.allCases.first { url(for: $0) != nil && !failed.contains($0) } ?? .claude
+    }
+
     /// nil, without a request, for a provider with no status page.
     public static func fetch(provider: Provider, transport: any HTTPTransport) async -> ProviderStatus? {
         guard let url = url(for: provider) else { return nil }

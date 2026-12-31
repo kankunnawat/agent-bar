@@ -28,13 +28,13 @@ private let fixture = """
 
     @Test func emptyAccessTokenRejected() {
         let payload = #"{"claudeAiOauth":{"accessToken":""}}"#
-        #expect(throws: FetchError.decoding("claudeAiOauth.accessToken missing")) {
+        #expect(throws: FetchError.credentialsMissing("claudeAiOauth.accessToken missing")) {
             _ = try ClaudeCredentials.parse(Data(payload.utf8))
         }
     }
 
     @Test func malformedCredentialsJSONDistinguished() {
-        #expect(throws: FetchError.decoding("malformed JSON in credentials")) {
+        #expect(throws: FetchError.credentialsMissing("malformed JSON in credentials")) {
             _ = try ClaudeCredentials.parse(Data("garbage".utf8))
         }
     }

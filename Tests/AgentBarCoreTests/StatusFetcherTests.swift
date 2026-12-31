@@ -49,4 +49,11 @@ import Testing
         #expect(await StatusFetcher.fetch(provider: .antigravity, transport: transport) == nil)
         #expect(transport.requests.isEmpty)
     }
+
+    @Test func witnessIsAProviderThatDidNotFail() {
+        #expect(StatusFetcher.witness(avoiding: [.antigravity]) == .claude)
+        #expect(StatusFetcher.witness(avoiding: [.claude]) == .codex)
+        #expect(StatusFetcher.witness(avoiding: [.claude, .codex]) == .cursor)
+        #expect(StatusFetcher.witness(avoiding: Set(Provider.allCases)) == .claude)
+    }
 }

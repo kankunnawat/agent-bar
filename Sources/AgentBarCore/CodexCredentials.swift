@@ -17,20 +17,20 @@ public struct CodexCredentials: Sendable, Equatable {
 
     public static func parse(_ data: Data) throws -> CodexCredentials {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw FetchError.decoding("auth.json is not a JSON object")
+            throw FetchError.credentialsMissing("auth.json is not a JSON object")
         }
         if let key = root["OPENAI_API_KEY"] as? String, !key.isEmpty {
             return CodexCredentials(accessToken: key, refreshToken: nil, accountID: nil,
                                     lastRefresh: nil, isAPIKey: true)
         }
         guard let tokens = root["tokens"] as? [String: Any] else {
-            throw FetchError.decoding("auth.json has neither OPENAI_API_KEY nor tokens")
+            throw FetchError.credentialsMissing("auth.json has neither OPENAI_API_KEY nor tokens")
         }
         func str(_ snake: String, _ camel: String) -> String? {
             (tokens[snake] as? String) ?? (tokens[camel] as? String)
         }
         guard let accessToken = str("access_token", "accessToken"), !accessToken.isEmpty else {
-            throw FetchError.decoding("tokens.access_token missing")
+            throw FetchError.credentialsMissing("tokens.access_token missing")
         }
         var accountID = str("account_id", "accountId")
         if accountID == nil, let idToken = str("id_token", "idToken") {

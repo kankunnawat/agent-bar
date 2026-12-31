@@ -95,10 +95,38 @@ public enum AccountState: Sendable, Equatable {
     case loading
     case ok(UsageSnapshot)
     case stale(String)
+    /// The account needs the user: a login or Keychain problem.
     case error(String)
+    /// The refresh failed for a reason outside the account: no answer, a server
+    /// error, a rate limit. See `shown(lastReading:isOffline:)`.
+    case failed(String)
     /// Installed but no login stored (Cursor): the menu hides the row and
     /// polling continues, so it reappears on sign-in.
     case signedOut
+
+    public var isReading: Bool { if case .ok = self { true } else { false } }
+    public var isFailure: Bool { if case .failed = self { true } else { false } }
+
+    /// The state to keep after a refresh. While the Mac is offline a refresh
+    /// proves nothing new about a login, so an account problem already known
+    /// stays, and an expired token does not replace a reading.
+    public func resolved(previous: AccountState, isOffline: Bool) -> AccountState {
+        guard isOffline else { return self }
+        return switch (self, previous) {
+        case (.ok, _), (.loading, _), (.signedOut, _), (.error, _): self // known without the network
+        case (_, .stale), (_, .error): previous
+        case (.stale, .ok), (.stale, .failed): previous
+        case (.failed, _), (.stale, _): self
+        }
+    }
+
+    /// What the menu shows for this state: offline, the last good reading
+    /// stands in for a failed refresh. The state itself stays `failed`, so the
+    /// old reading never passes for a live one once the network is back.
+    public func shown(lastReading: UsageSnapshot?, isOffline: Bool) -> AccountState {
+        guard isOffline, case .failed = self, let lastReading else { return self }
+        return .ok(lastReading)
+    }
 }
 
 public enum FetchError: Error, Equatable, Sendable {

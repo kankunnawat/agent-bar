@@ -18,7 +18,7 @@ struct AgentBarApp: App {
         MenuBarExtra {
             MenuView(store: store)
         } label: {
-            Image(nsImage: StatusIcon.image(state: store.iconState))
+            Image(nsImage: StatusIcon.image(state: store.iconState, isOffline: store.isOffline))
                 .task { store.start() }
         }
         .menuBarExtraStyle(.window)
