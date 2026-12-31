@@ -131,8 +131,7 @@ final class UsageStore {
             for await (id, state, retryAfter) in group { collected[id] = (state, retryAfter) }
             return collected
         }
-        let offline = visible.isEmpty
-            ? isOffline : await foundOffline(watched, visible: visible, states: results.values.map(\.0))
+        let offline = await foundOffline(watched, visible: visible, states: results.mapValues(\.0))
         // A newer refresh started meanwhile; its answer is the current one.
         guard cycle == refreshCycle else { return }
         isOffline = offline
@@ -162,14 +161,15 @@ final class UsageStore {
     /// server answered and no error settles it, a public status page does: one
     /// from a provider that did not just fail, when there is one.
     private func foundOffline(
-        _ watched: ConnectivityTransport, visible: [AccountRow], states: [AccountState]
+        _ watched: ConnectivityTransport, visible: [AccountRow], states: [String: AccountState]
     ) async -> Bool {
+        let signedIn = visible.filter { states[$0.id] != .signedOut }
+        guard !signedIn.isEmpty else { return false } // nothing on screen to go stale
         if watched.connectivity == .unknown {
             // `agy` reaches Google itself, outside `watched`.
-            if states.contains(where: { if case .ok = $0 { true } else { false } }) { return false }
-            let failed = Set(visible.map(\.account.provider))
-            let other = Provider.allCases.first { StatusFetcher.url(for: $0) != nil && !failed.contains($0) }
-            _ = await StatusFetcher.fetch(provider: other ?? .claude, transport: watched)
+            if states.values.contains(where: \.isReading) { return false }
+            let failed = Set(signedIn.filter { states[$0.id]?.isFailure == true }.map(\.account.provider))
+            _ = await StatusFetcher.fetch(provider: StatusFetcher.witness(avoiding: failed), transport: watched)
         }
         return watched.connectivity != .online
     }
@@ -274,15 +274,18 @@ final class UsageStore {
             homePath: home.path, transport: watched, now: Date(),
             cache: tokenCache, antigravityProbe: antigravityProbe)
         let (state, retryAfter) = await Self.fetchStateOnly(for: account, context: ctx)
-        // One silent host proves nothing about the Mac, and a full refresh that
-        // started meanwhile knows more; leave the verdict to it.
-        if watched.connectivity != .unknown, cycle == refreshCycle { isOffline = watched.connectivity == .offline }
-        if let refreshedIndex = rows.firstIndex(where: { $0.id == id }) {
-            rows[refreshedIndex].state = resolve(state, for: id, previous: previous)
-            retryAfterByAccount[id] = retryAfter // nil clears stale rate-limit suppression
-        }
+        let isLatest = cycle == refreshCycle
+        // A full refresh that started meanwhile and already read this row knows more.
+        guard let refreshedIndex = rows.firstIndex(where: { $0.id == id }),
+              isLatest || rows[refreshedIndex].state == .loading else { return }
+        // One silent host proves nothing about the Mac; only a definite error does.
+        if isLatest, watched.connectivity == .offline { isOffline = true }
+        rows[refreshedIndex].state = resolve(state, for: id, previous: previous)
+        retryAfterByAccount[id] = retryAfter // nil clears stale rate-limit suppression
         await recordHistory(results: [id: (state, retryAfter)], now: Date())
-        // The network is back: every other row still holds its offline reading.
-        if wasOffline, !isOffline { await refreshNow() }
+        // The network is back. Every other row still holds an old reading, so
+        // the menu stays offline until the full refresh has read them all.
+        let reached = state.isReading || watched.connectivity == .online
+        if wasOffline, reached, cycle == refreshCycle { await refreshNow() }
     }
 }

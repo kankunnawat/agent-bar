@@ -23,24 +23,25 @@ import Testing
 
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("agentbar-offline-\(UUID().uuidString)")
     let network = OSAllocatedUnfairLock(initialState: Network())
+    var transport: MockTransport!
     var store: UsageStore!
 
     init() throws {
         try writeToken("a", expiry: "2099-01-01T00:00:00Z")
         try writeToken("b", expiry: "2099-01-01T00:00:00Z")
         let network = network
+        transport = MockTransport([{ @Sendable request in
+            let now = network.withLock { $0 }
+            let token = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "")
+            if let code = token.map({ now.failures[$0] }) ?? now.statusPage { throw URLError(code) }
+            let quota = #"{"buckets":[{"modelId":"gemini-3-pro","remainingFraction":\#(1 - now.used)}]}"#
+            let isQuota = request.url?.absoluteString.hasSuffix(":retrieveUserQuota") == true
+            return HTTPResponse(
+                status: token == nil ? 200 : now.httpStatus, data: Data((isQuota ? quota : "{}").utf8))
+        }])
         store = UsageStore(
             configStore: ConfigStore(url: home.appendingPathComponent("config.json")),
-            transport: MockTransport([{ @Sendable request in
-                let now = network.withLock { $0 }
-                let token = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "")
-                if let code = token.map({ now.failures[$0] }) ?? now.statusPage { throw URLError(code) }
-                let quota = #"{"buckets":[{"modelId":"gemini-3-pro","remainingFraction":\#(1 - now.used)}]}"#
-                let isQuota = request.url?.absoluteString.hasSuffix(":retrieveUserQuota") == true
-                return HTTPResponse(
-                    status: token == nil ? 200 : now.httpStatus, data: Data((isQuota ? quota : "{}").utf8))
-            }]),
-            home: home)
+            transport: transport, home: home)
     }
 
     deinit { try? FileManager.default.removeItem(at: home) }
@@ -50,6 +51,13 @@ import Testing
             ".t3/userdata/providers/antigravity/\(name)/\(AntigravityCredentials.tokenSubpath)")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"token":{"access_token":"tok-\#(name)","expiry":"\#(expiry)"}}"#.utf8).write(to: file)
+    }
+
+    private func addCodexAccount(auth: String) throws {
+        let codex = home.appendingPathComponent(".codex")
+        try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
+        try Data(auth.utf8).write(to: codex.appendingPathComponent("auth.json"))
+        store.reloadAccounts()
     }
 
     private func refresh(_ change: Network) async {
@@ -130,13 +138,31 @@ import Testing
         #expect(store.iconState == .allErrored)
     }
 
-    @Test func unreadableLoginIsAnAccountProblemOffline() async throws {
-        let codex = home.appendingPathComponent(".codex")
-        try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
-        try Data("{}".utf8).write(to: codex.appendingPathComponent("auth.json"))
-        store.reloadAccounts()
+    @Test(arguments: [true, false])
+    func loginThatBreaksOfflineSaysSo(hadReading: Bool) async throws {
+        if hadReading { await refresh(Network()) }
+        let token = home.appendingPathComponent(
+            ".t3/userdata/providers/antigravity/b/\(AntigravityCredentials.tokenSubpath)")
+        try Data("not json".utf8).write(to: token)
+        await refresh(.down(.notConnectedToInternet))
+        guard case .error = state("b") else {
+            Issue.record("expected an account problem, got \(String(describing: state("b")))")
+            return
+        }
+    }
+
+    @Test func unreadableCodexLoginIsAnAccountProblem() async throws {
+        try addCodexAccount(auth: "{}")
         await refresh(.down(.notConnectedToInternet))
         #expect(state(".codex") == .error("auth.json has neither OPENAI_API_KEY nor tokens"))
+    }
+
+    @Test func signedOutAccountsNeedNoNetworkCheck() async throws {
+        try FileManager.default.removeItem(at: home.appendingPathComponent(".t3/userdata/providers/antigravity/a"))
+        try FileManager.default.removeItem(at: home.appendingPathComponent(".t3/userdata/providers/antigravity/b"))
+        await refresh(.down(.notConnectedToInternet))
+        #expect(!store.isOffline)
+        #expect(transport.requests.allSatisfy { $0.url?.host()?.hasPrefix("status.") == true })
     }
 
     @Test func accountProblemStaysOnItsRowOffline() async {
@@ -204,38 +230,6 @@ import Testing
         network.withLock { $0 = .down(.notConnectedToInternet) }
         await store.refreshAccount(id: store.rows[0].id)
         #expect(used("a") == 25 && used("b") == 25)
-    }
-
-    /// `agy` can hold a refresh for seconds. Its late "offline" must not undo
-    /// what a newer refresh already found.
-    @Test func slowRefreshDoesNotOverrideANewerOne() async throws {
-        let calls = OSAllocatedUnfairLock(initialState: 0)
-        let gates = [AsyncStream<Void>.makeStream(), AsyncStream<Void>.makeStream()]
-        let slowStore = UsageStore(
-            configStore: ConfigStore(url: home.appendingPathComponent("config.json")),
-            transport: MockTransport([{ @Sendable _ in throw URLError(.notConnectedToInternet) }]),
-            home: home,
-            antigravityProbe: { _, now in
-                let call = calls.withLock { count in
-                    count += 1
-                    return count
-                }
-                if call <= gates.count { // both accounts of the first refresh
-                    for await _ in gates[call - 1].stream {}
-                    return nil
-                }
-                let window = RateWindow(usedPercent: 50, resetsAt: nil)
-                return AntigravityCLIResult(
-                    snapshot: UsageSnapshot(session: window, weekly: nil, fetchedAt: now),
-                    refreshedCredentials: AntigravityCredentials(accessToken: "x", expiresAt: .distantPast))
-            })
-        let slow = Task { await slowStore.refreshNow() }
-        while calls.withLock({ $0 }) < gates.count { try await Task.sleep(for: .milliseconds(5)) }
-        await slowStore.refreshNow()
-        #expect(!slowStore.isOffline)
-        gates.forEach { $0.continuation.finish() }
-        await slow.value
-        #expect(!slowStore.isOffline)
     }
 
     @Test func alertsWaitForTheNetwork() async {

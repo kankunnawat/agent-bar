@@ -104,17 +104,19 @@ public enum AccountState: Sendable, Equatable {
     /// polling continues, so it reappears on sign-in.
     case signedOut
 
+    public var isReading: Bool { if case .ok = self { true } else { false } }
+    public var isFailure: Bool { if case .failed = self { true } else { false } }
+
     /// The state to keep after a refresh. While the Mac is offline a refresh
     /// proves nothing new about a login, so an account problem already known
     /// stays, and an expired token does not replace a reading.
     public func resolved(previous: AccountState, isOffline: Bool) -> AccountState {
         guard isOffline else { return self }
         return switch (self, previous) {
-        case (.ok, _), (.loading, _), (.signedOut, _): self
+        case (.ok, _), (.loading, _), (.signedOut, _), (.error, _): self // known without the network
         case (_, .stale), (_, .error): previous
-        case (.failed, _): self
-        case (_, .ok), (_, .failed): previous
-        case (_, .loading), (_, .signedOut): self
+        case (.stale, .ok), (.stale, .failed): previous
+        case (.failed, _), (.stale, _): self
         }
     }
 
