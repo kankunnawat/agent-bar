@@ -114,7 +114,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: dir) }
         let target = file(dir, "session.jsonl")
         let fillerLines = 32
-        let filler = #"{"type":"user","message":{"content":""#
+        let filler = #"{"type":"user","message":{"usage":null,"content":""# // decoded, not priced
             + String(repeating: "x", count: 1 << 20) + "\"}}\n"
         try CostFixtures.write(lines: [line(at: now), ""], to: target)
         let handle = try FileHandle(forWritingTo: target)
