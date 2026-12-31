@@ -96,6 +96,8 @@ public enum AccountState: Sendable, Equatable {
     case ok(UsageSnapshot)
     case stale(String)
     case error(String)
+    /// The Mac has no network and the account has no earlier reading to keep.
+    case offline
     /// Installed but no login stored (Cursor): the menu hides the row and
     /// polling continues, so it reappears on sign-in.
     case signedOut

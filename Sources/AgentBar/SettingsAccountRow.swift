@@ -104,6 +104,7 @@ struct SettingsAccountRow: View {
         switch row.state {
         case .stale: "HOLD"
         case .error: "NO SIGNAL"
+        case .offline: "OFFLINE"
         case .signedOut: "SIGNED OUT"
         case .ok, .loading: nil
         }

@@ -16,6 +16,8 @@ final class UsageStore {
     private(set) var statuses: [Provider: ProviderStatus] = [:]
     private(set) var lastRefreshed: Date?
     private(set) var isRefreshing = false
+    /// The last refresh found no network: rows still hold their last readings.
+    private(set) var isOffline = false
     private(set) var config: AppConfig
     private(set) var costByAccount: [String: UsageCost] = [:]
     private(set) var historyByAccount: [String: [HistoryEntry]] = [:]
@@ -123,13 +125,8 @@ final class UsageStore {
             for await (id, state, retryAfter) in group { collected[id] = (state, retryAfter) }
             return collected
         }
-        for index in rows.indices {
-            guard let (state, retryAfter) = results[rows[index].id] else { continue }
-            rows[index].state = state
-            if let retryAfter { retryAfterByAccount[rows[index].id] = retryAfter }
-        }
+        apply(results, now: now)
         await recordHistory(results: results, now: now)
-        lastRefreshed = now
         Log.fetch.debug("refresh cycle: \(visible.count) accounts")
 
         // Status pages every 5 minutes.
@@ -142,11 +139,23 @@ final class UsageStore {
 
         await scanCostsIfDue(visible: visible, now: now)
 
-        if config.alerts.enabled {
+        if config.alerts.enabled, !isOffline {
             let alertRows = shownRows.map { (account: $0.account, state: $0.state) }
             let events = alertEngine.evaluate(alertRows, now: now)
             if !events.isEmpty { onAlerts?(events) }
         }
+    }
+
+    private func apply(_ results: [String: (AccountState, Date?)], now: Date) {
+        for index in rows.indices {
+            guard let (state, retryAfter) = results[rows[index].id] else { continue }
+            // Offline says nothing about the account: keep its last reading.
+            if state == .offline, case .ok = rows[index].state { continue }
+            rows[index].state = state
+            if let retryAfter { retryAfterByAccount[rows[index].id] = retryAfter }
+        }
+        if !results.isEmpty { isOffline = results.values.contains { $0.0 == .offline } }
+        if !isOffline { lastRefreshed = now }
     }
 
     /// Persist worst-window percents for accounts this cycle actually refreshed
@@ -330,27 +339,12 @@ final class UsageStore {
         } catch FetchError.decoding(let message) {
             Log.fetch.error("decode failure for \(account.id, privacy: .public): \(message, privacy: .public)")
             return (.error("unexpected response: \(message)"), nil)
+        } catch let error as URLError where error.code == .notConnectedToInternet {
+            return (.offline, nil)
         } catch {
             Log.fetch.error("fetch failed for \(account.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return (.error(error.localizedDescription), nil)
         }
-    }
-
-    var shownRows: [AccountRow] {
-        rows.filter { RowPresentation.isShown($0.account, state: $0.state) }
-    }
-
-    /// Combined API-rate estimate across visible accounts, for the footer.
-    var totalCost: UsageCost {
-        shownRows
-            .compactMap { costByAccount[$0.id] }
-            .reduce(.zero, +)
-    }
-
-    var iconState: IconState {
-        IconStateBuilder.build(
-            states: shownRows.map { ($0.id, $0.state) },
-            pinnedID: config.pinnedAccountID)
     }
 
     var pinnedAccountID: String? { config.pinnedAccountID }
@@ -393,6 +387,7 @@ final class UsageStore {
         let (state, retryAfter) = await Self.fetchStateOnly(for: account, context: ctx)
         if let refreshedIndex = rows.firstIndex(where: { $0.id == id }) {
             rows[refreshedIndex].state = state
+            if state == .offline { isOffline = true }
             retryAfterByAccount[id] = retryAfter // nil clears stale rate-limit suppression
         }
         await recordHistory(results: [id: (state, retryAfter)], now: Date())

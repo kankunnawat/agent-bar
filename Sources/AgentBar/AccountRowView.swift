@@ -29,6 +29,7 @@ struct AccountRowView: View {
             switch row.state {
             case .ok(let snap): okRow(snap)
             case .loading: loadingRow
+            case .offline: offlineRow
             case .stale(let message): messageRow(message, flag: "HOLD")
             case .error(let message): messageRow(message, flag: "NO SIGNAL")
             // MenuView filters these out; kept for exhaustiveness.
@@ -36,6 +37,10 @@ struct AccountRowView: View {
             }
         }
         .frame(minHeight: MenuMetrics.rowHeight)
+        // A bare minHeight lets a short menu window squash a two-line message
+        // row to one line and draw it over the next row. Fixed rows make the
+        // window grow instead.
+        .fixedSize(horizontal: false, vertical: true)
         .onHover { hovering = $0 }
         // Pinning lives in a right-click menu, not an in-row button: the hover
         // popover is transient, so a click on the row is swallowed as a
@@ -128,6 +133,19 @@ struct AccountRowView: View {
             name
             Spacer()
             ProgressView().controlSize(.small)
+        }
+    }
+
+    /// Offline with no earlier reading: the menu's one offline line explains
+    /// it, so the row only leaves its percent column blank.
+    private var offlineRow: some View {
+        HStack(spacing: 10) {
+            name
+            Spacer()
+            Text("—")
+                .font(.system(size: MenuMetrics.reading))
+                .foregroundStyle(.tertiary)
+                .accessibilityLabel("No reading yet")
         }
     }
 

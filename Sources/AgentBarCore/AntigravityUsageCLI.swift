@@ -51,7 +51,12 @@ public enum AntigravityUsageCLI {
                     return .ok(result.snapshot)
                 }
             } catch FetchError.unauthorized {
-                throw FetchError.unauthorized
+                guard creds.isExpired(now: now) else { throw FetchError.unauthorized }
+                // `agy` also says "please sign in" when it is offline and cannot
+                // renew an expired token. Google's own answer tells them apart:
+                // a refusal stays unauthorized, no network surfaces as offline.
+                return .ok(try await AntigravityUsageFetcher.fetch(
+                    credentials: creds, transport: transport, now: now))
             } catch {
                 if creds.isExpired(now: now) { throw error }
                 Log.fetch.error("antigravity CLI failed, falling back to HTTP: \(error.localizedDescription, privacy: .public)")

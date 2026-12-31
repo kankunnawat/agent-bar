@@ -69,6 +69,13 @@ public enum RowPresentation {
         costLine(cost).map { "\($0) · API rates" }
     }
 
+    /// The one line that explains a menu of dimmed rows: "Offline · last
+    /// readings from 10:42 AM".
+    public static func offlineLine(lastRefreshed: Date?) -> String {
+        guard let lastRefreshed else { return "Offline · no readings yet" }
+        return "Offline · last readings from \(lastRefreshed.formatted(date: .omitted, time: .shortened))"
+    }
+
     /// Compact reset countdown for the collapsed row: "2:05" hours:minutes
     /// left. nil without a reset date or >= 24h out (true of Cursor's
     /// month-long session slot for most of its cycle, never of a Claude or
@@ -241,7 +248,7 @@ public enum IconStateBuilder {
         guard !states.isEmpty else { return .noAccounts }
         let allErrored = states.allSatisfy { entry in
             switch entry.state {
-            case .error, .stale: true
+            case .error, .stale, .offline: true
             case .ok, .loading, .signedOut: false
             }
         }

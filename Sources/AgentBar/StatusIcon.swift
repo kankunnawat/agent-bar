@@ -3,7 +3,7 @@ import AppKit
 
 enum StatusIcon {
     @MainActor
-    static func image(state: IconState) -> NSImage {
+    static func image(state: IconState, isOffline: Bool) -> NSImage {
         let text: String
         let color: NSColor
         switch state {
@@ -23,7 +23,8 @@ enum StatusIcon {
         }
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: color,
+            // Offline the percent is an old reading, so it drops its live color.
+            .foregroundColor: isOffline ? .secondaryLabelColor : color,
             .kern: 0.2,
         ]
         let string = NSAttributedString(string: text, attributes: attributes)
