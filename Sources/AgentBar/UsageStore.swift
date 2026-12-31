@@ -35,6 +35,7 @@ final class UsageStore {
     /// Last good reading per account. It outlives a failed refresh, so a row
     /// can still show it once the Mac turns out to be offline.
     private var lastReadings: [String: UsageSnapshot] = [:]
+    private var refreshCycle = 0
     private var loopTask: Task<Void, Never>?
     private var statusFetchedAt: Date?
     private var costFetchedAt: Date?
@@ -104,6 +105,8 @@ final class UsageStore {
     func refreshNow() async {
         isRefreshing = true
         defer { isRefreshing = false }
+        refreshCycle += 1
+        let cycle = refreshCycle
         let now = Date()
         let visible = rows.filter { !$0.account.hidden }
         let watched = ConnectivityTransport(transport)
@@ -128,9 +131,11 @@ final class UsageStore {
             for await (id, state, retryAfter) in group { collected[id] = (state, retryAfter) }
             return collected
         }
-        if !visible.isEmpty {
-            isOffline = await isOffline(after: watched, states: results.values.map(\.0))
-        }
+        let offline = visible.isEmpty
+            ? isOffline : await foundOffline(watched, visible: visible, states: results.values.map(\.0))
+        // A newer refresh started meanwhile; its answer is the current one.
+        guard cycle == refreshCycle else { return }
+        isOffline = offline
         apply(results)
         if !isOffline { lastRefreshed = now }
         await recordHistory(results: results, now: now)
@@ -154,12 +159,17 @@ final class UsageStore {
     }
 
     /// Whether the refresh that used `watched` found the Mac offline. When no
-    /// server answered and no error settles it, a public status page does.
-    private func isOffline(after watched: ConnectivityTransport, states: [AccountState]) async -> Bool {
+    /// server answered and no error settles it, a public status page does: one
+    /// from a provider that did not just fail, when there is one.
+    private func foundOffline(
+        _ watched: ConnectivityTransport, visible: [AccountRow], states: [AccountState]
+    ) async -> Bool {
         if watched.connectivity == .unknown {
             // `agy` reaches Google itself, outside `watched`.
             if states.contains(where: { if case .ok = $0 { true } else { false } }) { return false }
-            _ = await StatusFetcher.fetch(provider: .claude, transport: watched)
+            let failed = Set(visible.map(\.account.provider))
+            let other = Provider.allCases.first { StatusFetcher.url(for: $0) != nil && !failed.contains($0) }
+            _ = await StatusFetcher.fetch(provider: other ?? .claude, transport: watched)
         }
         return watched.connectivity != .online
     }
@@ -171,13 +181,24 @@ final class UsageStore {
             rows[index].state = resolve(state, for: id, previous: rows[index].state)
             if let retryAfter { retryAfterByAccount[id] = retryAfter }
         }
+        restoreReadingsIfOffline()
+    }
+
+    /// Rows this refresh skipped or did not cover may still show an earlier failure.
+    private func restoreReadingsIfOffline() {
+        guard isOffline else { return }
+        for index in rows.indices {
+            if case .failed = rows[index].state, let snap = lastReadings[rows[index].id] {
+                rows[index].state = .ok(snap)
+            }
+        }
     }
 
     private func resolve(_ state: AccountState, for id: String, previous: AccountState) -> AccountState {
         switch state {
         case .ok(let snap): lastReadings[id] = snap
         case .signedOut: lastReadings[id] = nil // the next login may be another account
-        case .loading, .stale, .error, .unreachable: break
+        case .loading, .stale, .error, .failed: break
         }
         return state.resolved(previous: previous, lastReading: lastReadings[id], isOffline: isOffline)
     }
@@ -267,6 +288,7 @@ final class UsageStore {
         if watched.connectivity != .unknown { isOffline = watched.connectivity == .offline }
         if let refreshedIndex = rows.firstIndex(where: { $0.id == id }) {
             rows[refreshedIndex].state = resolve(state, for: id, previous: previous)
+            restoreReadingsIfOffline()
             retryAfterByAccount[id] = retryAfter // nil clears stale rate-limit suppression
         }
         await recordHistory(results: [id: (state, retryAfter)], now: Date())

@@ -128,7 +128,7 @@ extension UsageStore {
             return (.signedOut, nil)
         } catch FetchError.rateLimited(let retryAfter) {
             let when = retryAfter.map { Aggregation.countdown(to: $0, from: context.now) } ?? "later"
-            return (.error("rate limited — retrying \(when)"), retryAfter ?? context.now.addingTimeInterval(300))
+            return (.failed("rate limited — retrying \(when)"), retryAfter ?? context.now.addingTimeInterval(300))
         } catch FetchError.keychainDenied {
             Log.keychain.error("keychain access denied for \(account.id, privacy: .public)")
             return (.error("keychain access denied — click to retry"), nil)
@@ -140,16 +140,13 @@ extension UsageStore {
             return (.error(message), nil)
         } catch FetchError.server(let code) {
             Log.fetch.error("server error \(code) for \(account.id, privacy: .public)")
-            return (.error("server error (\(code))"), nil)
+            return (.failed("server error (\(code))"), nil)
         } catch FetchError.decoding(let message) {
             Log.fetch.error("decode failure for \(account.id, privacy: .public): \(message, privacy: .public)")
-            return (.error("unexpected response: \(message)"), nil)
-        } catch let error as URLError where Connectivity.isUnreachable(error) {
-            Log.fetch.error("no answer for \(account.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return (.unreachable(error.localizedDescription), nil)
+            return (.failed("unexpected response: \(message)"), nil)
         } catch {
             Log.fetch.error("fetch failed for \(account.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return (.error(error.localizedDescription), nil)
+            return (.failed(error.localizedDescription), nil)
         }
     }
 }

@@ -95,10 +95,11 @@ public enum AccountState: Sendable, Equatable {
     case loading
     case ok(UsageSnapshot)
     case stale(String)
+    /// The account needs the user: a login or Keychain problem.
     case error(String)
-    /// The request got no answer. The menu decides whether that means the Mac
-    /// is offline or only this provider is down.
-    case unreachable(String)
+    /// The refresh failed for a reason outside the account: no answer, a server
+    /// error, a rate limit. Offline, the last good reading replaces it.
+    case failed(String)
     /// Installed but no login stored (Cursor): the menu hides the row and
     /// polling continues, so it reappears on sign-in.
     case signedOut
@@ -112,11 +113,11 @@ public enum AccountState: Sendable, Equatable {
         guard isOffline else { return self }
         switch self {
         case .ok, .loading, .signedOut: return self
-        case .stale, .error, .unreachable: break
+        case .stale, .error, .failed: break
         }
         switch previous {
         case .stale, .error: return previous
-        case .ok, .loading, .signedOut, .unreachable: return lastReading.map(AccountState.ok) ?? self
+        case .ok, .loading, .signedOut, .failed: return lastReading.map(AccountState.ok) ?? self
         }
     }
 }

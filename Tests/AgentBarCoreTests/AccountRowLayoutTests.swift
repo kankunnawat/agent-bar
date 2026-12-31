@@ -37,7 +37,7 @@ import Testing
         #expect(natural > MenuMetrics.rowHeight)
         #expect(neededSize(failed, label: "personal", offeredHeight: MenuMetrics.rowHeight).height == natural)
         // The message shows while one provider is down, never once per row offline.
-        let noAnswer = AccountState.unreachable("The request timed out.")
+        let noAnswer = AccountState.failed("The request timed out.")
         #expect(neededSize(noAnswer, label: "personal").height == natural)
         #expect(neededSize(noAnswer, label: "personal", isOffline: true).height == MenuMetrics.rowHeight)
         #expect(neededSize(.loading, label: "personal", offeredHeight: 0).height == MenuMetrics.rowHeight)

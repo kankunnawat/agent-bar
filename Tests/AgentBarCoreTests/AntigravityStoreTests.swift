@@ -150,7 +150,7 @@ import Testing
         let store = try makeStore(
             transport: MockTransport([{ _ in throw URLError(.notConnectedToInternet) }]),
             antigravityProbe: { _, _ in throw FetchError.unauthorized })
-        #expect(try await refreshedState(store) == .unreachable(URLError(.notConnectedToInternet).localizedDescription))
+        #expect(try await refreshedState(store) == .failed(URLError(.notConnectedToInternet).localizedDescription))
         #expect(store.isOffline)
     }
 
@@ -170,7 +170,7 @@ import Testing
         let store = try makeStore(transport: transport, antigravityProbe: { _, _ in
             throw FetchError.decoding("antigravity CLI timed out")
         })
-        #expect(try await refreshedState(store) == .error("unexpected response: antigravity CLI timed out"))
+        #expect(try await refreshedState(store) == .failed("unexpected response: antigravity CLI timed out"))
         #expect(transport.requests.isEmpty)
     }
 

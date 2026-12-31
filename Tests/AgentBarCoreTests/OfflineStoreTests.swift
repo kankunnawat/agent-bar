@@ -92,7 +92,7 @@ import Testing
         await refresh(Network(failures: ["tok-b": .timedOut], used: 0.5))
         #expect(!store.isOffline)
         #expect(used("a") == 50)
-        #expect(state("b") == .unreachable(URLError(.timedOut).localizedDescription))
+        #expect(state("b") == .failed(URLError(.timedOut).localizedDescription))
     }
 
     /// With accounts on one provider only, its outage looks like no network
@@ -101,12 +101,16 @@ import Testing
         await refresh(Network())
         await refresh(Network(failures: ["tok-a": .timedOut, "tok-b": .timedOut]))
         #expect(!store.isOffline)
-        #expect(state("a") == .unreachable(URLError(.timedOut).localizedDescription))
+        #expect(state("a") == .failed(URLError(.timedOut).localizedDescription))
     }
 
-    @Test func readingSurvivesAFailureJustBeforeGoingOffline() async {
+    /// A 429 also suppresses the next requests, so the offline refresh skips the row.
+    @Test(arguments: [
+        Network(failures: ["tok-b": .networkConnectionLost]), Network(httpStatus: 503), Network(httpStatus: 429),
+    ])
+    func readingSurvivesAFailureJustBeforeGoingOffline(failure: Network) async {
         await refresh(Network())
-        await refresh(Network(failures: ["tok-b": .networkConnectionLost]))
+        await refresh(failure)
         #expect(used("b") == nil)
         await refresh(.down(.notConnectedToInternet))
         #expect(used("b") == 25)
@@ -171,6 +175,46 @@ import Testing
         #expect(used("a") == 25 && used("b") == 25)
     }
 
+    @Test func retryThatFindsNoNetworkRestoresTheOtherRows() async {
+        await refresh(Network())
+        await refresh(Network(failures: ["tok-a": .timedOut, "tok-b": .timedOut]))
+        network.withLock { $0 = .down(.notConnectedToInternet) }
+        await store.refreshAccount(id: store.rows[0].id)
+        #expect(used("a") == 25 && used("b") == 25)
+    }
+
+    /// `agy` can hold a refresh for seconds. Its late "offline" must not undo
+    /// what a newer refresh already found.
+    @Test func slowRefreshDoesNotOverrideANewerOne() async throws {
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let gates = [AsyncStream<Void>.makeStream(), AsyncStream<Void>.makeStream()]
+        let slowStore = UsageStore(
+            configStore: ConfigStore(url: home.appendingPathComponent("config.json")),
+            transport: MockTransport([{ @Sendable _ in throw URLError(.notConnectedToInternet) }]),
+            home: home,
+            antigravityProbe: { _, now in
+                let call = calls.withLock { count in
+                    count += 1
+                    return count
+                }
+                if call <= gates.count { // both accounts of the first refresh
+                    for await _ in gates[call - 1].stream {}
+                    return nil
+                }
+                let window = RateWindow(usedPercent: 50, resetsAt: nil)
+                return AntigravityCLIResult(
+                    snapshot: UsageSnapshot(session: window, weekly: nil, fetchedAt: now),
+                    refreshedCredentials: AntigravityCredentials(accessToken: "x", expiresAt: .distantPast))
+            })
+        let slow = Task { await slowStore.refreshNow() }
+        while calls.withLock({ $0 }) < gates.count { try await Task.sleep(for: .milliseconds(5)) }
+        await slowStore.refreshNow()
+        #expect(!slowStore.isOffline)
+        gates.forEach { $0.continuation.finish() }
+        await slow.value
+        #expect(!slowStore.isOffline)
+    }
+
     @Test func alertsWaitForTheNetwork() async {
         var alerts = 0
         store.onAlerts = { alerts += $0.count }
@@ -186,7 +230,7 @@ import Testing
         let critical = IconState.normal(percent: 95, tint: .critical, isWeekly: false)
         #expect(StatusIcon.color(state: critical, isOffline: false) == .systemRed)
         #expect(StatusIcon.color(state: critical, isOffline: true) == .secondaryLabelColor)
-        #expect(IconStateBuilder.build(states: [("a", .unreachable("x"))], pinnedID: nil) == .allErrored)
+        #expect(IconStateBuilder.build(states: [("a", .failed("x"))], pinnedID: nil) == .allErrored)
     }
 
     @Test func offlineLineNamesTheDayOnceItIsNotToday() {
@@ -194,7 +238,7 @@ import Testing
         let yesterday = now.addingTimeInterval(-86_400)
         let time = { (date: Date) in date.formatted(date: .omitted, time: .shortened) }
         let day = yesterday.formatted(.dateTime.weekday())
-        #expect(RowPresentation.offlineLine(readingsFrom: nil, now: now) == "Offline · no readings yet")
+        #expect(RowPresentation.offlineLine(readingsFrom: nil, now: now) == "Offline")
         #expect(RowPresentation.offlineLine(readingsFrom: now, now: now) == "Offline · last readings from \(time(now))")
         let old = RowPresentation.offlineLine(readingsFrom: yesterday, now: now)
         #expect(old.contains(day) && old.contains(time(yesterday)))

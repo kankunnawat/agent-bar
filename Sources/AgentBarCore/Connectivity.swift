@@ -12,15 +12,6 @@ public enum Connectivity: Sendable, Equatable {
     private static let offlineCodes: Set<URLError.Code> = [
         .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff,
     ]
-    /// No answer from this host: a dead router, or only this provider is down.
-    private static let noAnswerCodes: Set<URLError.Code> = [
-        .networkConnectionLost, .timedOut, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
-    ]
-
-    public static func isUnreachable(_ error: URLError) -> Bool {
-        offlineCodes.contains(error.code) || noAnswerCodes.contains(error.code)
-    }
-
     static func isOffline(_ error: URLError) -> Bool { offlineCodes.contains(error.code) }
 }
 

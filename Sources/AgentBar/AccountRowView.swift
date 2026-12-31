@@ -31,8 +31,8 @@ struct AccountRowView: View {
             switch row.state {
             case .ok(let snap): okRow(snap)
             case .loading: loadingRow
-            case .unreachable where isOffline: offlineRow
-            case .unreachable(let message): messageRow(message, flag: "NO SIGNAL")
+            case .failed where isOffline: offlineRow
+            case .failed(let message): messageRow(message, flag: "NO SIGNAL")
             case .stale(let message): messageRow(message, flag: "HOLD")
             case .error(let message): messageRow(message, flag: "NO SIGNAL")
             // MenuView filters these out; kept for exhaustiveness.
