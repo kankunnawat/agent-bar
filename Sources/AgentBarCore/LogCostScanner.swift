@@ -1,8 +1,16 @@
 import Foundation
 
+/// How one reader prices a log line. Only lines containing `marker` are decoded:
+/// most of a log is chat text, and decoding every line of 24 GB of logs kept a
+/// Mac busy for over ten minutes after each launch.
+struct LogLinePricer {
+    let marker: String
+    let price: ([String: Any]) -> (key: String?, date: Date, usd: Double)? // swiftlint:disable:this large_tuple
+}
+
 /// Shared scan engine for the log cost readers. Recursively walks `.jsonl`
 /// files under the given roots, skips files whose mtime is older than the
-/// 30-day window (never opening them), and prices each line via `priceLine`.
+/// 30-day window (never opening them), and prices each line via `pricer`.
 ///
 /// Memoized: a file whose `(mtime, size)` match the passed-in cache reuses its
 /// previously-parsed `[PricedRecord]` with no I/O and no JSON work. The union of
@@ -14,9 +22,9 @@ enum LogCostScanner {
 
     static func scan(
         roots: [URL], now: Date, fileManager: FileManager,
-        cache: FileRecordCache,
-        priceLine: ([String: Any]) -> (key: String?, date: Date, usd: Double)? // swiftlint:disable:this large_tuple
+        cache: FileRecordCache, pricer: LogLinePricer
     ) -> (cost: UsageCost, cache: FileRecordCache) {
+        let started = ContinuousClock.now
         let cutoff = now.addingTimeInterval(-windowSeconds)
         var updated = FileRecordCache()
         var parsed = 0
@@ -34,30 +42,32 @@ enum LogCostScanner {
                 if let hit = cache[url.path], hit.mtime == mtime, hit.size == size {
                     updated[url.path] = hit
                     cached += 1
-                } else if let records = parseRecords(url: url, priceLine: priceLine) {
+                } else if let records = parseRecords(url: url, pricer: pricer) {
                     updated[url.path] = FileCacheEntry(mtime: mtime, size: size, records: records)
                     parsed += 1
                 }
             }
         }
-        Log.cost.notice("cost scan parsed=\(parsed) cached=\(cached)")
-        return (bucket(updated, now: now, cutoff: cutoff), updated)
+        let cost = bucket(updated, now: now, cutoff: cutoff)
+        let elapsed = Int((ContinuousClock.now - started) / .milliseconds(1))
+        Log.cost.notice("cost scan parsed=\(parsed) cached=\(cached) ms=\(elapsed)")
+        return (cost, updated)
     }
 
     /// Reads the file in chunks so memory stays bounded by the longest line,
     /// not the file size: a whole-file read of a 100 MB session log leaves
     /// hundreds of MB in the app's footprint after every scan.
-    private static func parseRecords(
-        url: URL,
-        priceLine: ([String: Any]) -> (key: String?, date: Date, usd: Double)? // swiftlint:disable:this large_tuple
-    ) -> [PricedRecord]? {
+    private static func parseRecords(url: URL, pricer: LogLinePricer) -> [PricedRecord]? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
+        let marker = Array(pricer.marker.utf8)
         var records: [PricedRecord] = []
         var pending = Data()
-        func parse(_ line: Data) {
-            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  let priced = priceLine(object) else { return }
+        func parse(_ line: UnsafeRawBufferPointer) {
+            guard let start = line.baseAddress,
+                  memmem(start, line.count, marker, marker.count) != nil,
+                  let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  let priced = pricer.price(object) else { return }
             records.append(PricedRecord(key: priced.key, date: priced.date, usd: priced.usd))
         }
         // The chunks FileHandle returns and the objects JSONSerialization
@@ -67,12 +77,8 @@ enum LogCostScanner {
             try autoreleasepool {
                 guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { return false }
                 pending.append(chunk)
-                var lineStart = pending.startIndex
-                while let newline = pending[lineStart...].firstIndex(of: UInt8(ascii: "\n")) {
-                    parse(pending[lineStart..<newline])
-                    lineStart = newline + 1
-                }
-                pending.removeSubrange(..<lineStart)
+                let consumed = pending.withUnsafeBytes { forEachLine(in: $0, parse) }
+                pending.removeSubrange(..<(pending.startIndex + consumed))
                 return true
             }
         }
@@ -81,8 +87,23 @@ enum LogCostScanner {
         } catch {
             return nil
         }
-        parse(pending)
+        pending.withUnsafeBytes(parse)
         return records
+    }
+
+    /// Passes each newline-terminated line to `body`; returns the bytes consumed.
+    private static func forEachLine(
+        in bytes: UnsafeRawBufferPointer, _ body: (UnsafeRawBufferPointer) -> Void
+    ) -> Int {
+        guard let base = bytes.baseAddress else { return 0 }
+        var start = 0
+        while start < bytes.count,
+              let newline = memchr(base + start, Int32(UInt8(ascii: "\n")), bytes.count - start) {
+            let end = UnsafeRawPointer(newline) - base
+            body(UnsafeRawBufferPointer(rebasing: bytes[start..<end]))
+            start = end + 1
+        }
+        return start
     }
 
     private static func bucket(_ cache: FileRecordCache, now: Date, cutoff: Date) -> UsageCost {

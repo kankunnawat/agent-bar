@@ -162,6 +162,23 @@ import Testing
         #expect(abs(result.cost.today - 10) < 0.0001) // both priced lines
     }
 
+    /// Decoding chat text is what made a launch scan take minutes: only lines
+    /// holding the marker reach the pricer.
+    @Test func onlyLinesWithTheMarkerAreDecoded() throws {
+        let dir = try CostFixtures.makeDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try CostFixtures.write(lines: [#"{"text":"chat"}"#, #"{"usd":1}"#, #"{"text":"say \"usd\""}"#, ""],
+                               to: dir.appendingPathComponent("log.jsonl"))
+        var decoded = 0
+        _ = LogCostScanner.scan(
+            roots: [dir], now: now, fileManager: .default, cache: [:],
+            pricer: LogLinePricer(marker: "\"usd\"") { _ in
+                decoded += 1
+                return nil
+            })
+        #expect(decoded == 1)
+    }
+
     @Test func bucketsCostPerLocalDay() throws {
         let calendar = Calendar.current
         let now = Date()
@@ -179,7 +196,7 @@ import Testing
         try Data(lines.utf8).write(to: root.appendingPathComponent("log.jsonl"))
         let result = LogCostScanner.scan(
             roots: [root], now: now, fileManager: .default, cache: [:],
-            priceLine: { object in
+            pricer: LogLinePricer(marker: "\"usd\"") { object in
                 guard let seconds = object["ts"] as? Double, let usd = object["usd"] as? Double
                 else { return nil }
                 return (object["key"] as? String, Date(timeIntervalSince1970: seconds), usd)

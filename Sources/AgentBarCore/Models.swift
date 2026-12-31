@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum Provider: String, Codable, Sendable, CaseIterable {
     case claude, codex, cursor, antigravity
@@ -145,12 +146,27 @@ public enum FetchError: Error, Equatable, Sendable {
 }
 
 public enum ISO8601 {
+    // Shared because building a formatter costs far more than a parse, and the
+    // cost scan parses one date per priced log line. Locked because accounts
+    // scan concurrently and ISO8601DateFormatter is not Sendable.
+    private static let formatters = OSAllocatedUnfairLock(uncheckedState: [
+        formatter([.withInternetDateTime, .withFractionalSeconds]),
+        formatter([.withInternetDateTime]),
+    ])
+
     public static func parse(_ string: String) -> Date? {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: string) { return d }
-        f.formatOptions = [.withInternetDateTime]
-        return f.date(from: string)
+        formatters.withLock { formatters in
+            for formatter in formatters {
+                if let date = formatter.date(from: string) { return date }
+            }
+            return nil
+        }
+    }
+
+    private static func formatter(_ options: ISO8601DateFormatter.Options) -> ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = options
+        return formatter
     }
 }
 

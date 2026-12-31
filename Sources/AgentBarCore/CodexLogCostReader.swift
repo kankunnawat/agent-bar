@@ -15,7 +15,8 @@ public enum CodexLogCostReader {
         LogCostScanner.scan(
             roots: [codexDir.appendingPathComponent("sessions"),
                     codexDir.appendingPathComponent("archived_sessions")],
-            now: now, fileManager: fileManager, cache: cache, priceLine: priceLine)
+            now: now, fileManager: fileManager, cache: cache,
+            pricer: LogLinePricer(marker: "\"token_count\"", price: priceLine))
     }
 
     /// Cache-less convenience for callers that don't memoize (tests).
@@ -26,13 +27,13 @@ public enum CodexLogCostReader {
     /// key is always nil: `last_token_usage` values are genuine per-event deltas
     /// and must never be deduped (sessions/ and archived_sessions/ don't overlap).
     private static func priceLine(_ object: [String: Any]) -> (key: String?, date: Date, usd: Double)? { // swiftlint:disable:this large_tuple line_length
-        guard let timestamp = object["timestamp"] as? String,
-              let date = ISO8601.parse(timestamp),
-              object["type"] as? String == "event_msg",
+        guard object["type"] as? String == "event_msg",
               let payload = object["payload"] as? [String: Any],
               payload["type"] as? String == "token_count",
               let info = payload["info"] as? [String: Any],
-              let usage = info["last_token_usage"] as? [String: Any] else { return nil }
+              let usage = info["last_token_usage"] as? [String: Any],
+              let timestamp = object["timestamp"] as? String,
+              let date = ISO8601.parse(timestamp) else { return nil }
         let input = usage["input_tokens"] as? Int ?? 0
         let cached = usage["cached_input_tokens"] as? Int ?? 0
         let usd = ModelPriceTable.costUSD(
