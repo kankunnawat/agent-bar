@@ -13,8 +13,8 @@ import Testing
     let gate = AsyncStream<Void>.makeStream()
     var store: UsageStore!
 
-    /// One account. The first probe waits for the gate and then finds no
-    /// network; every later one reads 50% at once.
+    /// One account. The first probe reads 50% at once, the second waits for the
+    /// gate and then finds no network, and every later one reads 50% again.
     init() throws {
         let file = home.appendingPathComponent(
             ".t3/userdata/providers/antigravity/a/\(AntigravityCredentials.tokenSubpath)")
@@ -30,7 +30,7 @@ import Testing
                     count += 1
                     return count
                 }
-                if call == 1 {
+                if call == 2 {
                     for await _ in waiting {}
                     return nil
                 }
@@ -43,9 +43,13 @@ import Testing
 
     deinit { try? FileManager.default.removeItem(at: home) }
 
-    private func overtake(_ slow: @escaping @MainActor () async -> Void) async throws {
+    private func overtake(
+        showing expected: AccountState? = nil, _ slow: @escaping @MainActor () async -> Void
+    ) async throws {
+        await store.refreshNow()
         let task = Task { await slow() }
-        while calls.withLock({ $0 }) == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        while calls.withLock({ $0 }) < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        if let expected { #expect(store.displayedRows[0].state == expected) }
         await store.refreshNow()
         let read = store.rows[0].state
         #expect(read.isReading)
@@ -60,6 +64,6 @@ import Testing
     }
 
     @Test func slowRetryDoesNotOverrideANewerRefresh() async throws {
-        try await overtake { [store] in await store?.refreshAccount(id: store?.rows[0].id ?? "") }
+        try await overtake(showing: .loading) { [store] in await store?.refreshAccount(id: store?.rows[0].id ?? "") }
     }
 }

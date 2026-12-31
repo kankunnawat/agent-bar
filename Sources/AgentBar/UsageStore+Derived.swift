@@ -7,7 +7,8 @@ extension UsageStore {
     var displayedRows: [AccountRow] {
         rows.map { row in
             var row = row
-            row.state = row.state.shown(lastReading: lastReadings[row.id], isOffline: isOffline)
+            row.state = retrying.contains(row.id)
+                ? .loading : row.state.shown(lastReading: lastReadings[row.id], isOffline: isOffline)
             return row
         }
     }

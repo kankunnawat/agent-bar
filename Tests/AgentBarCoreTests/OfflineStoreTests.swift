@@ -158,11 +158,13 @@ import Testing
     }
 
     @Test func signedOutAccountsNeedNoNetworkCheck() async throws {
+        await refresh(Network()) // also spends the 5-minute status-page slot
+        let before = transport.requests.count
         try FileManager.default.removeItem(at: home.appendingPathComponent(".t3/userdata/providers/antigravity/a"))
         try FileManager.default.removeItem(at: home.appendingPathComponent(".t3/userdata/providers/antigravity/b"))
         await refresh(.down(.notConnectedToInternet))
         #expect(!store.isOffline)
-        #expect(transport.requests.allSatisfy { $0.url?.host()?.hasPrefix("status.") == true })
+        #expect(transport.requests.count == before)
     }
 
     @Test func accountProblemStaysOnItsRowOffline() async {
@@ -216,6 +218,24 @@ import Testing
         #expect(used("a") == 50 && used("b") == 50)
     }
 
+    /// The new answer replaces the old account problem even though it is a 429.
+    @Test func retryAnsweredWithARateLimitDropsTheOldProblem() async {
+        await refresh(Network(httpStatus: 401))
+        await refresh(.down(.notConnectedToInternet))
+        network.withLock { $0 = Network(httpStatus: 429) }
+        await store.refreshAccount(id: store.rows[0].id)
+        #expect(!store.isOffline)
+        #expect(store.rows[0].state.isFailure)
+    }
+
+    @Test func retryDoesNotWaitOutARateLimit() async {
+        await refresh(Network(httpStatus: 429))
+        network.withLock { $0 = Network() }
+        await store.refreshAccount(id: store.rows[0].id)
+        #expect(store.rows[0].state.isReading)
+        #expect(store.rows[1].state.isFailure) // still suppressed
+    }
+
     @Test func retryThatFindsNoNetworkGoesOffline() async {
         await refresh(Network())
         network.withLock { $0 = .down(.notConnectedToInternet) }
@@ -241,6 +261,16 @@ import Testing
         #expect(alerts == 0)
         await refresh(Network(used: 0.5))
         #expect(alerts > 0)
+    }
+
+    @Test func retriedRowStillAlerts() async {
+        var alerts = 0
+        store.onAlerts = { alerts += $0.count }
+        await refresh(Network())
+        store.updateConfig { $0.alerts.sessionThresholdPercent = 40 }
+        network.withLock { $0 = Network(used: 0.5) }
+        await store.refreshAccount(id: store.rows[0].id)
+        #expect(alerts == 2) // one per account
     }
 
     @Test func menuBarIconDropsItsLiveColorOffline() {

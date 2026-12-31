@@ -35,6 +35,8 @@ final class UsageStore {
     /// Last good reading per account. It outlives a failed refresh, so a row
     /// can still show it once the Mac turns out to be offline.
     private(set) var lastReadings: [String: UsageSnapshot] = [:]
+    /// Rows the user is retrying; they show as loading and keep their state.
+    private(set) var retrying: Set<String> = []
     private var refreshCycle = 0
     private var loopTask: Task<Void, Never>?
     private var statusFetchedAt: Date?
@@ -178,18 +180,15 @@ final class UsageStore {
         for index in rows.indices {
             let id = rows[index].id
             guard let (state, retryAfter) = results[id] else { continue }
-            rows[index].state = resolve(state, for: id, previous: rows[index].state)
+            switch state {
+            case .ok(let snap): lastReadings[id] = snap
+            case .signedOut: lastReadings[id] = nil // the next login may be another account
+            case .loading, .stale, .error, .failed: break
+            }
+            rows[index].state = state.resolved(previous: rows[index].state, isOffline: isOffline)
             if let retryAfter { retryAfterByAccount[id] = retryAfter }
+            retrying.remove(id) // answered: status pages and cost scans still follow
         }
-    }
-
-    private func resolve(_ state: AccountState, for id: String, previous: AccountState) -> AccountState {
-        switch state {
-        case .ok(let snap): lastReadings[id] = snap
-        case .signedOut: lastReadings[id] = nil // the next login may be another account
-        case .loading, .stale, .error, .failed: break
-        }
-        return state.resolved(previous: previous, isOffline: isOffline)
     }
 
     /// Persist worst-window percents for accounts this cycle actually refreshed
@@ -255,37 +254,19 @@ final class UsageStore {
         updateConfig { $0.accountOrder = order }
     }
 
-    /// Single-account refresh (used by "click to retry" rows).
+    /// "Click to retry" on a row. It runs the full refresh, so one code path
+    /// decides every row and whether the Mac is offline.
     func refreshAccount(id: String) async {
-        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
-        let account = rows[index].account
-        let previous = rows[index].state
-        let wasOffline = isOffline
-        let cycle = refreshCycle
-        rows[index].state = .loading
+        guard let account = rows.first(where: { $0.id == id })?.account else { return }
+        retrying.insert(id)
+        defer { retrying.remove(id) } // when a newer refresh took over
+        retryAfterByAccount[id] = nil // the user asked: do not wait out Retry-After
         // Manual retry forces a fresh keychain read (e.g. after the user opened
         // Claude to refresh, or granted keychain access).
         if account.provider == .claude {
             let service = ClaudeKeychain.serviceName(forConfigDir: account.path, homeDir: home.path)
             await tokenCache.invalidate(service: service)
         }
-        let watched = ConnectivityTransport(transport)
-        let ctx = FetchContext(
-            homePath: home.path, transport: watched, now: Date(),
-            cache: tokenCache, antigravityProbe: antigravityProbe)
-        let (state, retryAfter) = await Self.fetchStateOnly(for: account, context: ctx)
-        let isLatest = cycle == refreshCycle
-        // A full refresh that started meanwhile and already read this row knows more.
-        guard let refreshedIndex = rows.firstIndex(where: { $0.id == id }),
-              isLatest || rows[refreshedIndex].state == .loading else { return }
-        // One silent host proves nothing about the Mac; only a definite error does.
-        if isLatest, watched.connectivity == .offline { isOffline = true }
-        rows[refreshedIndex].state = resolve(state, for: id, previous: previous)
-        retryAfterByAccount[id] = retryAfter // nil clears stale rate-limit suppression
-        await recordHistory(results: [id: (state, retryAfter)], now: Date())
-        // The network is back. Every other row still holds an old reading, so
-        // the menu stays offline until the full refresh has read them all.
-        let reached = state.isReading || watched.connectivity == .online
-        if wasOffline, reached, cycle == refreshCycle { await refreshNow() }
+        await refreshNow()
     }
 }
