@@ -1,10 +1,19 @@
 import AgentBarCore
 import Foundation
 
-/// Values the menu reads off the store's rows; no state of their own.
+/// Values the views read off the store's rows; no state of their own.
 extension UsageStore {
+    /// Every account as the menu and Settings show it; `rows` holds the facts.
+    var displayedRows: [AccountRow] {
+        rows.map { row in
+            var row = row
+            row.state = row.state.shown(lastReading: lastReadings[row.id], isOffline: isOffline)
+            return row
+        }
+    }
+
     var shownRows: [AccountRow] {
-        rows.filter { RowPresentation.isShown($0.account, state: $0.state) }
+        displayedRows.filter { RowPresentation.isShown($0.account, state: $0.state) }
     }
 
     /// Age of the numbers on screen: the oldest one, so the menu never claims

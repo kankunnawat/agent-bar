@@ -49,7 +49,7 @@ struct MenuView: View {
     }
 
     private func recommendedIDs(now: Date) -> [Provider: String] {
-        let states = store.rows.map { (account: $0.account, state: $0.state) }
+        let states = store.displayedRows.map { (account: $0.account, state: $0.state) }
         var map: [Provider: String] = [:]
         for provider in Provider.allCases {
             if let id = RiskPresentation.recommendedAlternativeID(

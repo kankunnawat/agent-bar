@@ -34,7 +34,7 @@ final class UsageStore {
     private var retryAfterByAccount: [String: Date] = [:]
     /// Last good reading per account. It outlives a failed refresh, so a row
     /// can still show it once the Mac turns out to be offline.
-    private var lastReadings: [String: UsageSnapshot] = [:]
+    private(set) var lastReadings: [String: UsageSnapshot] = [:]
     private var refreshCycle = 0
     private var loopTask: Task<Void, Never>?
     private var statusFetchedAt: Date?
@@ -181,17 +181,6 @@ final class UsageStore {
             rows[index].state = resolve(state, for: id, previous: rows[index].state)
             if let retryAfter { retryAfterByAccount[id] = retryAfter }
         }
-        restoreReadingsIfOffline()
-    }
-
-    /// Rows this refresh skipped or did not cover may still show an earlier failure.
-    private func restoreReadingsIfOffline() {
-        guard isOffline else { return }
-        for index in rows.indices {
-            if case .failed = rows[index].state, let snap = lastReadings[rows[index].id] {
-                rows[index].state = .ok(snap)
-            }
-        }
     }
 
     private func resolve(_ state: AccountState, for id: String, previous: AccountState) -> AccountState {
@@ -200,7 +189,7 @@ final class UsageStore {
         case .signedOut: lastReadings[id] = nil // the next login may be another account
         case .loading, .stale, .error, .failed: break
         }
-        return state.resolved(previous: previous, lastReading: lastReadings[id], isOffline: isOffline)
+        return state.resolved(previous: previous, isOffline: isOffline)
     }
 
     /// Persist worst-window percents for accounts this cycle actually refreshed
@@ -272,6 +261,7 @@ final class UsageStore {
         let account = rows[index].account
         let previous = rows[index].state
         let wasOffline = isOffline
+        let cycle = refreshCycle
         rows[index].state = .loading
         // Manual retry forces a fresh keychain read (e.g. after the user opened
         // Claude to refresh, or granted keychain access).
@@ -284,11 +274,11 @@ final class UsageStore {
             homePath: home.path, transport: watched, now: Date(),
             cache: tokenCache, antigravityProbe: antigravityProbe)
         let (state, retryAfter) = await Self.fetchStateOnly(for: account, context: ctx)
-        // One silent host proves nothing about the Mac; leave that to the full refresh.
-        if watched.connectivity != .unknown { isOffline = watched.connectivity == .offline }
+        // One silent host proves nothing about the Mac, and a full refresh that
+        // started meanwhile knows more; leave the verdict to it.
+        if watched.connectivity != .unknown, cycle == refreshCycle { isOffline = watched.connectivity == .offline }
         if let refreshedIndex = rows.firstIndex(where: { $0.id == id }) {
             rows[refreshedIndex].state = resolve(state, for: id, previous: previous)
-            restoreReadingsIfOffline()
             retryAfterByAccount[id] = retryAfter // nil clears stale rate-limit suppression
         }
         await recordHistory(results: [id: (state, retryAfter)], now: Date())

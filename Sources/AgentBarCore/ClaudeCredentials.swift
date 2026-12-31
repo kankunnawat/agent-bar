@@ -15,14 +15,14 @@ public struct ClaudeCredentials: Sendable, Equatable {
     ///   "scopes", "subscriptionType" } }
     public static func parse(_ data: Data) throws -> ClaudeCredentials {
         guard let anyRoot = try? JSONSerialization.jsonObject(with: data) else {
-            throw FetchError.decoding("malformed JSON in credentials")
+            throw FetchError.credentialsMissing("malformed JSON in credentials")
         }
         guard
             let root = anyRoot as? [String: Any],
             let oauth = root["claudeAiOauth"] as? [String: Any],
             let accessToken = oauth["accessToken"] as? String, !accessToken.isEmpty
         else {
-            throw FetchError.decoding("claudeAiOauth.accessToken missing")
+            throw FetchError.credentialsMissing("claudeAiOauth.accessToken missing")
         }
         var expiresAt: Date?
         if let ms = oauth["expiresAt"] as? Double {

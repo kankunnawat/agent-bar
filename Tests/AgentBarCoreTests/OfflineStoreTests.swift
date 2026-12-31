@@ -58,7 +58,7 @@ import Testing
     }
 
     private func state(_ name: String) -> AccountState? {
-        store.rows.first { $0.account.path.hasSuffix("/\(name)") }?.state
+        store.displayedRows.first { $0.account.path.hasSuffix("/\(name)") }?.state
     }
 
     private func used(_ name: String) -> Double? {
@@ -114,6 +114,29 @@ import Testing
         #expect(used("b") == nil)
         await refresh(.down(.notConnectedToInternet))
         #expect(used("b") == 25)
+    }
+
+    /// The next request waits out Retry-After, so the row is not read again when
+    /// the network returns. It must say so instead of passing off the old percent.
+    @Test func rateLimitedRowSaysSoAgainOnceBackOnline() async {
+        await refresh(Network())
+        await refresh(Network(httpStatus: 429))
+        let limited = state("b")
+        await refresh(.down(.notConnectedToInternet))
+        #expect(used("b") == 25)
+        await refresh(Network(used: 0.95))
+        #expect(!store.isOffline)
+        #expect(state("b") == limited)
+        #expect(store.iconState == .allErrored)
+    }
+
+    @Test func unreadableLoginIsAnAccountProblemOffline() async throws {
+        let codex = home.appendingPathComponent(".codex")
+        try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: codex.appendingPathComponent("auth.json"))
+        store.reloadAccounts()
+        await refresh(.down(.notConnectedToInternet))
+        #expect(state(".codex") == .error("auth.json has neither OPENAI_API_KEY nor tokens"))
     }
 
     @Test func accountProblemStaysOnItsRowOffline() async {

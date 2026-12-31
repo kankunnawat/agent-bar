@@ -98,27 +98,32 @@ public enum AccountState: Sendable, Equatable {
     /// The account needs the user: a login or Keychain problem.
     case error(String)
     /// The refresh failed for a reason outside the account: no answer, a server
-    /// error, a rate limit. Offline, the last good reading replaces it.
+    /// error, a rate limit. See `shown(lastReading:isOffline:)`.
     case failed(String)
     /// Installed but no login stored (Cursor): the menu hides the row and
     /// polling continues, so it reappears on sign-in.
     case signedOut
 
-    /// The state a row shows after a refresh. While the Mac is offline a failed
-    /// refresh says nothing new about the account, so the row keeps the problem
-    /// it already had, else its last good reading.
-    public func resolved(
-        previous: AccountState, lastReading: UsageSnapshot?, isOffline: Bool
-    ) -> AccountState {
+    /// The state to keep after a refresh. While the Mac is offline a refresh
+    /// proves nothing new about a login, so an account problem already known
+    /// stays, and an expired token does not replace a reading.
+    public func resolved(previous: AccountState, isOffline: Bool) -> AccountState {
         guard isOffline else { return self }
-        switch self {
-        case .ok, .loading, .signedOut: return self
-        case .stale, .error, .failed: break
+        return switch (self, previous) {
+        case (.ok, _), (.loading, _), (.signedOut, _): self
+        case (_, .stale), (_, .error): previous
+        case (.failed, _): self
+        case (_, .ok), (_, .failed): previous
+        case (_, .loading), (_, .signedOut): self
         }
-        switch previous {
-        case .stale, .error: return previous
-        case .ok, .loading, .signedOut, .failed: return lastReading.map(AccountState.ok) ?? self
-        }
+    }
+
+    /// What the menu shows for this state: offline, the last good reading
+    /// stands in for a failed refresh. The state itself stays `failed`, so the
+    /// old reading never passes for a live one once the network is back.
+    public func shown(lastReading: UsageSnapshot?, isOffline: Bool) -> AccountState {
+        guard isOffline, case .failed = self, let lastReading else { return self }
+        return .ok(lastReading)
     }
 }
 
