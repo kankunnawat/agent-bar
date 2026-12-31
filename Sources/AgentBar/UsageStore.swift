@@ -30,6 +30,7 @@ final class UsageStore {
     private let transport: any HTTPTransport
     private let home: URL
     private let history: UsageHistoryStore
+    private let costCacheStore: LogCostCacheStore
     private var alertEngine: AlertEngine
     private var retryAfterByAccount: [String: Date] = [:]
     /// Last good reading per account. It outlives a failed refresh, so a row
@@ -53,12 +54,21 @@ final class UsageStore {
         self.home = home
         self.antigravityProbe = antigravityProbe
         self.history = UsageHistoryStore(home: home)
+        self.costCacheStore = LogCostCacheStore(home: home, build: Self.buildStamp)
         let config = configStore.load()
         self.config = config
         self.alertEngine = AlertEngine(
             thresholdPercent: config.alerts.sessionThresholdPercent,
             weeklyThresholdPercent: config.alerts.weeklyThresholdPercent)
         reloadAccounts()
+    }
+
+    /// Changes with every build, unlike the bundle version. An unreadable
+    /// binary gets a stamp that matches no saved cache.
+    static var buildStamp: String {
+        let path = Bundle.main.executablePath ?? ""
+        let built = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        return built.map { "\($0.timeIntervalSinceReferenceDate)" } ?? UUID().uuidString
     }
 
     func start() {
@@ -212,11 +222,12 @@ final class UsageStore {
         costFetchedAt = now
         let accounts = visible.map(\.account)
         let caches = costCaches
+        let store = costCacheStore
         let results = await withTaskGroup(of: (String, UsageCost, FileRecordCache).self) { group in
             for account in accounts {
-                let cache = caches[account.id] ?? [:]
+                let cache = caches[account.id] // nil on the first scan: the store loads the saved one
                 group.addTask {
-                    let result = UsageCostFetcher.cost(for: account, now: now, cache: cache)
+                    let result = store.cost(for: account, now: now, cache: cache)
                     return (account.id, result.cost, result.cache)
                 }
             }

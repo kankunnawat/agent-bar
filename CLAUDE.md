@@ -67,7 +67,8 @@ Claude Code, Codex, Cursor, and Antigravity usage across multiple accounts.
 - Usage-cost from local logs: Claude jsonl repeats the **same** `usage` on every content-block line
   of a message — dedupe by `(message.id, requestId)` when summing or the estimate ~doubles. Codex
   sums `last_token_usage` deltas, never the cumulative `total_token_usage`. (`LogCostScanner` +
-  `Claude`/`CodexLogCostReader`.)
+  `Claude`/`CodexLogCostReader`.) Parsed records persist per account in `~/Library/Caches/AgentBar/cost`
+  (`LogCostCacheStore`), saved at most hourly and dropped when the binary changes, because they hold prices.
 - Cursor usage comes from undocumented `cursor.com/api/usage-summary` (cookie
   `WorkosCursorSessionToken=<sub after "|">%3A%3A<token>`). The billing cycle rides in the
   **session** slot as scoped `api`/`auto` pool windows with `startsAt` + `periodLabel: "mo"`
