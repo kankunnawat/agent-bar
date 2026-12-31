@@ -103,8 +103,7 @@ struct SettingsAccountRow: View {
     private var stateFlagWord: String? {
         switch row.state {
         case .stale: "HOLD"
-        case .error: "NO SIGNAL"
-        case .offline: "OFFLINE"
+        case .error, .unreachable: "NO SIGNAL"
         case .signedOut: "SIGNED OUT"
         case .ok, .loading: nil
         }

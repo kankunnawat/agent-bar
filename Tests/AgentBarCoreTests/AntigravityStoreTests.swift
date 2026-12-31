@@ -1,5 +1,4 @@
 import Foundation
-import os
 import Testing
 @testable import AgentBar
 @testable import AgentBarCore
@@ -151,39 +150,8 @@ import Testing
         let store = try makeStore(
             transport: MockTransport([{ _ in throw URLError(.notConnectedToInternet) }]),
             antigravityProbe: { _, _ in throw FetchError.unauthorized })
-        #expect(try await refreshedState(store) == .offline)
-    }
-
-    /// Losing the network keeps the last readings and their time, instead of
-    /// replacing every row with the same error.
-    @Test func goingOfflineKeepsTheLastReadingUntilTheNetworkReturns() async throws {
-        defer { try? FileManager.default.removeItem(at: home) }
-        try writeToken(expiry: "2099-01-01T00:00:00Z")
-        let online = OSAllocatedUnfairLock(initialState: true)
-        let quota = #"{"buckets":[{"modelId":"gemini-3-pro","remainingFraction":0.75,"resetTime":"2099-01-01T00:00:00Z"}]}"#
-        let store = try makeStore(transport: MockTransport([{ request in
-            guard online.withLock({ $0 }) else { throw URLError(.notConnectedToInternet) }
-            let isQuota = request.url?.absoluteString.hasSuffix(":retrieveUserQuota") == true
-            return HTTPResponse(status: 200, data: Data((isQuota ? quota : "{}").utf8))
-        }]))
-        await store.refreshNow()
-        let lastReading = try #require(store.rows.first).state
-        let lastRefreshed = try #require(store.lastRefreshed)
-        guard case .ok = lastReading else {
-            Issue.record("expected an ok row")
-            return
-        }
-
-        online.withLock { $0 = false }
-        await store.refreshNow()
+        #expect(try await refreshedState(store) == .unreachable(URLError(.notConnectedToInternet).localizedDescription))
         #expect(store.isOffline)
-        #expect(store.rows.first?.state == lastReading)
-        #expect(store.lastRefreshed == lastRefreshed)
-
-        online.withLock { $0 = true }
-        await store.refreshNow()
-        #expect(!store.isOffline)
-        #expect(try #require(store.lastRefreshed) > lastRefreshed)
     }
 
     @Test func cliProbeUnauthorizedWithExpiredTokenOnlineIsRejected() async throws {

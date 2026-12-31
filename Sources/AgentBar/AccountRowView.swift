@@ -19,6 +19,8 @@ struct AccountRowView: View {
     let alerts: AlertsConfig
     /// Stored usage history for the hover sparkline; empty before first record.
     let history: [HistoryEntry]
+    /// The menu's footer already says "Offline", so the row must not repeat it.
+    let isOffline: Bool
     let onTogglePrimary: () -> Void
     let onRetry: () -> Void
 
@@ -29,7 +31,8 @@ struct AccountRowView: View {
             switch row.state {
             case .ok(let snap): okRow(snap)
             case .loading: loadingRow
-            case .offline: offlineRow
+            case .unreachable where isOffline: offlineRow
+            case .unreachable(let message): messageRow(message, flag: "NO SIGNAL")
             case .stale(let message): messageRow(message, flag: "HOLD")
             case .error(let message): messageRow(message, flag: "NO SIGNAL")
             // MenuView filters these out; kept for exhaustiveness.

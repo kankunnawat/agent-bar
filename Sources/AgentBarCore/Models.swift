@@ -96,11 +96,29 @@ public enum AccountState: Sendable, Equatable {
     case ok(UsageSnapshot)
     case stale(String)
     case error(String)
-    /// The Mac has no network and the account has no earlier reading to keep.
-    case offline
+    /// The request got no answer. The menu decides whether that means the Mac
+    /// is offline or only this provider is down.
+    case unreachable(String)
     /// Installed but no login stored (Cursor): the menu hides the row and
     /// polling continues, so it reappears on sign-in.
     case signedOut
+
+    /// The state a row shows after a refresh. While the Mac is offline a failed
+    /// refresh says nothing new about the account, so the row keeps the problem
+    /// it already had, else its last good reading.
+    public func resolved(
+        previous: AccountState, lastReading: UsageSnapshot?, isOffline: Bool
+    ) -> AccountState {
+        guard isOffline else { return self }
+        switch self {
+        case .ok, .loading, .signedOut: return self
+        case .stale, .error, .unreachable: break
+        }
+        switch previous {
+        case .stale, .error: return previous
+        case .ok, .loading, .signedOut, .unreachable: return lastReading.map(AccountState.ok) ?? self
+        }
+    }
 }
 
 public enum FetchError: Error, Equatable, Sendable {

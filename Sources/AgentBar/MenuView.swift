@@ -72,6 +72,7 @@ struct MenuView: View {
             isRecommendedAlternative: recommended[row.account.provider] == row.id,
             alerts: store.config.alerts,
             history: store.historyByAccount[row.id] ?? [],
+            isOffline: store.isOffline,
             onTogglePrimary: { store.setPinned(id: isPrimary ? nil : row.id) },
             onRetry: { Task { await store.refreshAccount(id: row.id) } })
     }
@@ -79,7 +80,8 @@ struct MenuView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if store.isOffline {
-                Label(RowPresentation.offlineLine(lastRefreshed: store.lastRefreshed), systemImage: "wifi.slash")
+                Label(RowPresentation.offlineLine(readingsFrom: store.oldestReading, now: Date()),
+                      systemImage: "wifi.slash")
                     .font(.system(size: MenuMetrics.caption, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

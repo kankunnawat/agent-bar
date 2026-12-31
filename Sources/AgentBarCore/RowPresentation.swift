@@ -70,10 +70,14 @@ public enum RowPresentation {
     }
 
     /// The one line that explains a menu of dimmed rows: "Offline · last
-    /// readings from 10:42 AM".
-    public static func offlineLine(lastRefreshed: Date?) -> String {
-        guard let lastRefreshed else { return "Offline · no readings yet" }
-        return "Offline · last readings from \(lastRefreshed.formatted(date: .omitted, time: .shortened))"
+    /// readings from 10:42 AM", with the day once that is not today.
+    public static func offlineLine(readingsFrom date: Date?, now: Date) -> String {
+        guard let date else { return "Offline · no readings yet" }
+        let isToday = Calendar.current.isDate(date, inSameDayAs: now)
+        let time = isToday
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday().day().month().hour().minute())
+        return "Offline · last readings from \(time)"
     }
 
     /// Compact reset countdown for the collapsed row: "2:05" hours:minutes
@@ -248,7 +252,7 @@ public enum IconStateBuilder {
         guard !states.isEmpty else { return .noAccounts }
         let allErrored = states.allSatisfy { entry in
             switch entry.state {
-            case .error, .stale, .offline: true
+            case .error, .stale, .unreachable: true
             case .ok, .loading, .signedOut: false
             }
         }

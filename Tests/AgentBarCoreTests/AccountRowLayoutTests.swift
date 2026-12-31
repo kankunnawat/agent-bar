@@ -11,14 +11,15 @@ import Testing
     let now = Date(timeIntervalSince1970: 1_751_500_000)
 
     private func neededSize(
-        _ state: AccountState, label: String, recommended: Bool = false, offeredHeight: CGFloat = 1_000
+        _ state: AccountState, label: String, recommended: Bool = false,
+        isOffline: Bool = false, offeredHeight: CGFloat = 1_000
     ) -> CGSize {
         let row = AccountRow(
             account: Account(provider: .claude, path: "/x", label: label, hidden: false), state: state)
         let view = AccountRowView(
             row: row, now: now, cost: UsageCost(today: 123.4, thirtyDay: 900), isPrimary: true,
             isRecommendedAlternative: recommended, alerts: AlertsConfig(), history: [],
-            onTogglePrimary: {}, onRetry: {})
+            isOffline: isOffline, onTogglePrimary: {}, onRetry: {})
         return NSHostingController(rootView: view)
             .sizeThatFits(in: CGSize(width: MenuView.rowWidth, height: offeredHeight))
     }
@@ -35,7 +36,10 @@ import Testing
         let natural = neededSize(failed, label: "personal").height
         #expect(natural > MenuMetrics.rowHeight)
         #expect(neededSize(failed, label: "personal", offeredHeight: MenuMetrics.rowHeight).height == natural)
-        #expect(neededSize(.offline, label: "personal").height == MenuMetrics.rowHeight)
+        // The message shows while one provider is down, never once per row offline.
+        let noAnswer = AccountState.unreachable("The request timed out.")
+        #expect(neededSize(noAnswer, label: "personal").height == natural)
+        #expect(neededSize(noAnswer, label: "personal", isOffline: true).height == MenuMetrics.rowHeight)
         #expect(neededSize(.loading, label: "personal", offeredHeight: 0).height == MenuMetrics.rowHeight)
     }
 
