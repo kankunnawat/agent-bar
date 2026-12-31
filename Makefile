@@ -11,8 +11,14 @@ test:
 
 SRC := $(shell find Sources -name '*.swift') Package.swift
 
-$(BIN): $(SRC)
-	swift build -c release
+# Command Line Tools builds record the deployment target as the SDK version, and
+# macOS then draws the menu in its old style. Record the real SDK version.
+MIN_MACOS := 14.0
+SDK_VERSION = $(shell xcrun --show-sdk-version)
+
+$(BIN): $(SRC) Makefile
+	swift build -c release -Xlinker -platform_version -Xlinker macos \
+		-Xlinker $(MIN_MACOS) -Xlinker $(SDK_VERSION)
 
 app: $(BIN)
 	rm -rf $(APP)
